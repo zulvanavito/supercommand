@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#191919" />
+      <stop offset="100%" stop-color="#070d1f" />
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00b4d8" stop-opacity="0.55" />
+      <stop offset="50%" stop-color="#0077b6" stop-opacity="0.25" />
+      <stop offset="100%" stop-color="#caf0f8" stop-opacity="0.45" />
+    </linearGradient>
+    <linearGradient id="lagoonGrad" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#caf0f8" />
+      <stop offset="48%" stop-color="#00b4d8" />
+      <stop offset="100%" stop-color="#0077b6" />
+    </linearGradient>
+    <mask id="emblemMask">
+      <!-- Outer rounded diamond -->
+      <rect x="116" y="116" width="280" height="280" rx="56" transform="rotate(45 256 256)" fill="#ffffff" />
+      <!-- Inner rounded diamond cutout -->
+      <rect x="174" y="174" width="164" height="164" rx="28" transform="rotate(45 256 256)" fill="#000000" />
+      <!-- Lower-right inward triangular wedge -->
+      <path d="M 232 256 Q 232 242 248 242 L 372 242 L 372 340 L 296 368 Q 284 344 244 274 Q 232 264 232 256 Z" fill="#ffffff" />
+    </mask>
+  </defs>
+
+  <!-- Dark squircle badge -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgGrad)" stroke="url(#rimGrad)" stroke-width="6" />
+
+  <!-- Lagoon emblem -->
+  <rect x="64" y="64" width="384" height="384" fill="url(#lagoonGrad)" mask="url(#emblemMask)" />
+</svg>

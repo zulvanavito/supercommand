@@ -1,0 +1,11 @@
+node_modules/
+dist/
+src-tauri/target/
+*.local
+.DS_Store
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+Thumbs.db
