@@ -1,6 +1,6 @@
 [package]
 name = "super-command"
-version = "0.1.0"
+version = "0.2.0"
 description = "Clean-room desktop launcher, calculator, and clipboard history built with Tauri v2"
 authors = ["super-command"]
 edition = "2021"

@@ -28,6 +28,7 @@ import { SuperCommandMiniLogo } from "../components/SuperCommandLogo";
 import type {
   AppSettings,
   ColorPickerFormat,
+  FocusLayoutMode,
   RootDisplayMode,
   UiDensity,
 } from "../types";
@@ -50,6 +51,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   customSearchFolders: [],
   colorPickerFormat: "hex",
   autoStartBreak: false,
+  focusLayout: "sidebar",
+  activeFocusCycleId: "deep-work",
+  autoCycle: true,
 };
 
 type SettingsTab = "general" | "appearance" | "calculator" | "clipboard" | "files";
@@ -107,6 +111,12 @@ const COLOR_PICKER_FORMAT_OPTIONS: Array<{ label: string; value: ColorPickerForm
   { label: "HEX Lowercase (#3b82f6)", value: "hex_lower" },
   { label: "RGB (rgb(59, 130, 246))", value: "rgb" },
   { label: "HSL (hsl(217, 91%, 60%))", value: "hsl" },
+];
+
+const FOCUS_LAYOUT_OPTIONS: Array<{ label: string; value: FocusLayoutMode }> = [
+  { label: "Sidebar", value: "sidebar" },
+  { label: "Timeline", value: "timeline" },
+  { label: "Zen", value: "zen" },
 ];
 
 const RETENTION_OPTIONS = [
@@ -304,6 +314,8 @@ export function SettingsView({
   onRefreshIndex,
   onBack,
 }: SettingsViewProps) {
+  const appVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.2.0";
+  const appCommit = typeof __APP_COMMIT__ !== "undefined" ? __APP_COMMIT__ : "";
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [hotkeyDraft, setHotkeyDraft] = useState(settings.hotkey);
@@ -689,33 +701,43 @@ export function SettingsView({
       </div>
 
       <div className="settings-layout">
-        <nav
-          className="settings-sidebar"
-          role="tablist"
-          aria-label="Settings categories"
-          aria-orientation="vertical"
-        >
-          {SETTINGS_CATEGORIES.map((cat) => {
-            const Icon = cat.icon;
-            const active = cat.id === activeTab;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`settings-nav-btn${active ? " active" : ""}`}
-                onClick={() => {
-                  setRecordingField(null);
-                  setActiveTab(cat.id);
-                }}
-              >
-                <Icon size={15} />
-                <span>{cat.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <aside className="settings-sidebar">
+          <div
+            className="settings-nav-list"
+            role="tablist"
+            aria-label="Settings categories"
+            aria-orientation="vertical"
+          >
+            {SETTINGS_CATEGORIES.map((cat) => {
+              const Icon = cat.icon;
+              const active = cat.id === activeTab;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`settings-nav-btn${active ? " active" : ""}`}
+                  onClick={() => {
+                    setRecordingField(null);
+                    setActiveTab(cat.id);
+                  }}
+                >
+                  <Icon size={15} />
+                  <span>{cat.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div
+            className="settings-sidebar-version"
+            data-testid="settings-app-version"
+            title={appCommit ? `Super Command v${appVersion} (${appCommit})` : `Super Command v${appVersion}`}
+          >
+            <span className="settings-version-label">Super Command</span>
+            <span className="settings-version-badge">v{appVersion}</span>
+          </div>
+        </aside>
 
         <section className="settings-content" role="tabpanel" aria-label={currentCategory.label}>
           <header className="settings-section-header">
@@ -830,6 +852,18 @@ export function SettingsView({
                   >
                     <RefreshCw size={13} /> Refresh Index
                   </button>
+                </div>
+
+                <div className="setting-row">
+                  <div className="setting-meta">
+                    <span className="setting-label">Version</span>
+                    <span className="setting-desc">
+                      Installed Super Command release{appCommit ? ` (build ${appCommit})` : ""}
+                    </span>
+                  </div>
+                  <span className="pill settings-version-pill" data-testid="settings-general-version">
+                    v{appVersion}
+                  </span>
                 </div>
               </div>
             </>
@@ -1234,6 +1268,27 @@ export function SettingsView({
                     commitRegularSetting((base) => ({
                       ...base,
                       colorPickerFormat: val as ColorPickerFormat,
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="setting-row">
+                <div className="setting-meta">
+                  <span className="setting-label">Focus Layout</span>
+                  <span className="setting-desc">
+                    Choose the layout style used by Focus Timer
+                  </span>
+                </div>
+                <CustomSelect
+                  ariaLabel="Focus Layout"
+                  variant="settings"
+                  value={draft.focusLayout || "sidebar"}
+                  options={FOCUS_LAYOUT_OPTIONS}
+                  onChange={(val) =>
+                    commitRegularSetting((base) => ({
+                      ...base,
+                      focusLayout: val as FocusLayoutMode,
                     }))
                   }
                 />

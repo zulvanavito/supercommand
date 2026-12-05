@@ -7,10 +7,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
 use crate::models::{
-    AppEntry, AppSettings, ClipboardEntry, FocusDailyPoint, FocusGoal, FocusSessionEntry,
-    FocusStats, NoteEntry, PickedColor, QuicklinkItem, SnippetEntry, TaskItem,
+    AppEntry, AppSettings, ClipboardEntry, FocusCyclePreset, FocusDailyPoint, FocusGoal,
+    FocusSessionEntry, FocusStats, NoteEntry, PickedColor, QuicklinkItem, SnippetEntry,
+    TaskItem,
 };
-use crate::services::focus_timer::{DEFAULT_FOCUS_SECS, MAX_FOCUS_SECS};
+use crate::services::focus_timer::{
+    builtin_focus_cycles, find_builtin_focus_cycle, validate_cycle_input, DEFAULT_CYCLE_ID,
+    DEFAULT_FOCUS_SECS, MAX_FOCUS_SECS,
+};
 use crate::services::frecency;
 
 #[derive(Clone)]
@@ -126,6 +130,19 @@ impl Database {
             );
             CREATE INDEX IF NOT EXISTS idx_focus_sessions_completed
                 ON focus_sessions(completed_at DESC);
+
+            CREATE TABLE IF NOT EXISTS focus_cycles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                focus_mins INTEGER NOT NULL,
+                short_break_mins INTEGER NOT NULL,
+                long_break_mins INTEGER NOT NULL,
+                sessions_before_long_break INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_focus_cycles_updated
+                ON focus_cycles(updated_at DESC);
 
             CREATE TABLE IF NOT EXISTS snippets (
                 id TEXT PRIMARY KEY,
@@ -615,6 +632,8 @@ impl Database {
     pub fn load_settings(&self) -> Result<AppSettings, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut settings = AppSettings::default();
+        let mut explicit_auto_cycle: Option<bool> = None;
+        let mut legacy_auto_start_break: Option<bool> = None;
         let mut stmt = conn
             .prepare("SELECT key, value_json FROM settings")
             .map_err(|e| e.to_string())?;
@@ -719,14 +738,36 @@ impl Database {
                         };
                     }
                 }
+                "focus.layout" => {
+                    if let Ok(val) = serde_json::from_str::<String>(&v) {
+                        settings.focus_layout = normalize_focus_layout(&val).to_string();
+                    }
+                }
+                "focus.active_cycle_id" => {
+                    if let Ok(val) = serde_json::from_str::<String>(&v) {
+                        let trimmed = val.trim();
+                        if !trimmed.is_empty() {
+                            settings.active_focus_cycle_id = trimmed.to_string();
+                        }
+                    }
+                }
+                "focus.auto_cycle" => {
+                    if let Ok(val) = serde_json::from_str::<bool>(&v) {
+                        explicit_auto_cycle = Some(val);
+                    }
+                }
                 "focus.auto_start_break" => {
                     if let Ok(val) = serde_json::from_str::<bool>(&v) {
                         settings.auto_start_break = val;
+                        legacy_auto_start_break = Some(val);
                     }
                 }
                 _ => {}
             }
         }
+        settings.auto_cycle = explicit_auto_cycle
+            .or(legacy_auto_start_break)
+            .unwrap_or(settings.auto_cycle);
         Ok(settings)
     }
 
@@ -756,6 +797,15 @@ impl Database {
         let ui_density = match settings.ui_density.as_str() {
             "compact" => "compact",
             _ => "comfortable",
+        };
+        let focus_layout = normalize_focus_layout(&settings.focus_layout);
+        let active_focus_cycle_id = {
+            let trimmed = settings.active_focus_cycle_id.trim();
+            if trimmed.is_empty() {
+                DEFAULT_CYCLE_ID
+            } else {
+                trimmed
+            }
         };
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -824,6 +874,18 @@ impl Database {
             (
                 "focus.auto_start_break",
                 serde_json::to_string(&settings.auto_start_break),
+            ),
+            (
+                "focus.layout",
+                serde_json::to_string(&focus_layout),
+            ),
+            (
+                "focus.active_cycle_id",
+                serde_json::to_string(&active_focus_cycle_id),
+            ),
+            (
+                "focus.auto_cycle",
+                serde_json::to_string(&settings.auto_cycle),
             ),
         ];
         for (k, res) in pairs {
@@ -1039,6 +1101,168 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn save_active_focus_cycle_id(&self, cycle_id: &str, now_ts: i64) -> Result<(), String> {
+        let clean_id = {
+            let trimmed = cycle_id.trim();
+            if trimmed.is_empty() {
+                DEFAULT_CYCLE_ID
+            } else {
+                trimmed
+            }
+        };
+        let json_str = serde_json::to_string(&clean_id).map_err(|e| e.to_string())?;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value_json, updated_at)
+             VALUES ('focus.active_cycle_id', ?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+            params![json_str, now_ts],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_focus_cycles(&self) -> Result<Vec<FocusCyclePreset>, String> {
+        let mut cycles = builtin_focus_cycles();
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, focus_mins, short_break_mins, long_break_mins, sessions_before_long_break, created_at, updated_at
+                 FROM focus_cycles
+                 ORDER BY updated_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], row_to_focus_cycle)
+            .map_err(|e| e.to_string())?;
+        for r in rows {
+            let preset = r.map_err(|e| e.to_string())?;
+            if find_builtin_focus_cycle(&preset.id).is_none() {
+                cycles.push(preset);
+            }
+        }
+        Ok(cycles)
+    }
+
+    pub fn get_focus_cycle(&self, id: &str) -> Result<Option<FocusCyclePreset>, String> {
+        let clean = id.trim();
+        if clean.is_empty() {
+            return Ok(None);
+        }
+        if let Some(builtin) = find_builtin_focus_cycle(clean) {
+            return Ok(Some(builtin));
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT id, name, focus_mins, short_break_mins, long_break_mins, sessions_before_long_break, created_at, updated_at
+             FROM focus_cycles WHERE id = ?1",
+            params![clean],
+            row_to_focus_cycle,
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn save_focus_cycle(
+        &self,
+        id: Option<&str>,
+        name: &str,
+        focus_mins: u32,
+        short_break_mins: u32,
+        long_break_mins: u32,
+        sessions_before_long_break: u32,
+        now_ts: i64,
+    ) -> Result<FocusCyclePreset, String> {
+        let requested_id = id.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(target_id) = requested_id {
+            if find_builtin_focus_cycle(target_id).is_some() {
+                return Err("Built-in focus cycles cannot be modified".to_string());
+            }
+        }
+        let clean_name = validate_cycle_input(
+            name,
+            focus_mins,
+            short_break_mins,
+            long_break_mins,
+            sessions_before_long_break,
+        )?;
+
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let existing_id: Option<String> = match requested_id {
+            Some(target_id) => conn
+                .query_row(
+                    "SELECT id FROM focus_cycles WHERE id = ?1",
+                    params![target_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?,
+            None => None,
+        };
+
+        let final_id = match existing_id {
+            Some(found_id) => {
+                conn.execute(
+                    "UPDATE focus_cycles
+                     SET name = ?1, focus_mins = ?2, short_break_mins = ?3, long_break_mins = ?4, sessions_before_long_break = ?5, updated_at = ?6
+                     WHERE id = ?7",
+                    params![
+                        clean_name,
+                        focus_mins as i64,
+                        short_break_mins as i64,
+                        long_break_mins as i64,
+                        sessions_before_long_break as i64,
+                        now_ts,
+                        found_id,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                found_id
+            }
+            None => {
+                let new_id = requested_id
+                    .map(str::to_string)
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                conn.execute(
+                    "INSERT INTO focus_cycles
+                     (id, name, focus_mins, short_break_mins, long_break_mins, sessions_before_long_break, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                    params![
+                        new_id,
+                        clean_name,
+                        focus_mins as i64,
+                        short_break_mins as i64,
+                        long_break_mins as i64,
+                        sessions_before_long_break as i64,
+                        now_ts,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                new_id
+            }
+        };
+
+        conn.query_row(
+            "SELECT id, name, focus_mins, short_break_mins, long_break_mins, sessions_before_long_break, created_at, updated_at
+             FROM focus_cycles WHERE id = ?1",
+            params![final_id],
+            row_to_focus_cycle,
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn delete_focus_cycle(&self, id: &str) -> Result<bool, String> {
+        let clean_id = id.trim();
+        if find_builtin_focus_cycle(clean_id).is_some() {
+            return Err("Built-in focus cycles cannot be deleted".to_string());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let deleted = conn
+            .execute("DELETE FROM focus_cycles WHERE id = ?1", params![clean_id])
+            .map_err(|e| e.to_string())?;
+        Ok(deleted > 0)
     }
 
     pub fn record_focus_session(
@@ -1667,6 +1891,28 @@ impl Database {
     }
 }
 
+pub fn normalize_focus_layout(layout: &str) -> &'static str {
+    match layout.trim() {
+        "timeline" => "timeline",
+        "zen" => "zen",
+        _ => "sidebar",
+    }
+}
+
+fn row_to_focus_cycle(row: &rusqlite::Row<'_>) -> rusqlite::Result<FocusCyclePreset> {
+    Ok(FocusCyclePreset {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        focus_mins: row.get::<_, i64>(2)?.max(1) as u32,
+        short_break_mins: row.get::<_, i64>(3)?.max(1) as u32,
+        long_break_mins: row.get::<_, i64>(4)?.max(1) as u32,
+        sessions_before_long_break: row.get::<_, i64>(5)?.max(1) as u32,
+        is_builtin: false,
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
+    })
+}
+
 pub fn ts_to_local_date(ts: i64) -> NaiveDate {
     DateTime::<Utc>::from_timestamp(ts, 0)
         .unwrap_or_else(Utc::now)
@@ -1910,6 +2156,9 @@ mod tests {
             custom_search_folders: vec![r"D:\01 Projects".to_string()],
             color_picker_format: "rgb".to_string(),
             auto_start_break: true,
+            focus_layout: "timeline".to_string(),
+            active_focus_cycle_id: "pomodoro".to_string(),
+            auto_cycle: false,
         };
         db.save_settings(&custom).unwrap();
         let loaded = db.load_settings().unwrap();
@@ -1933,6 +2182,9 @@ mod tests {
         );
         assert_eq!(loaded.color_picker_format, "rgb");
         assert!(loaded.auto_start_break);
+        assert_eq!(loaded.focus_layout, "timeline");
+        assert_eq!(loaded.active_focus_cycle_id, "pomodoro");
+        assert!(!loaded.auto_cycle);
     }
 
     #[test]
@@ -2324,5 +2576,143 @@ mod tests {
         let remaining = db.list_quicklinks().unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, q1.id);
+    }
+
+    #[test]
+    fn migrates_legacy_auto_start_break_and_defaults_fresh_auto_cycle_true() {
+        let fresh = Database::open_in_memory().unwrap();
+        let fresh_loaded = fresh.load_settings().unwrap();
+        assert!(fresh_loaded.auto_cycle);
+        assert_eq!(fresh_loaded.focus_layout, "sidebar");
+        assert_eq!(fresh_loaded.active_focus_cycle_id, "deep-work");
+
+        let legacy_false_db = Database::open_in_memory().unwrap();
+        {
+            let conn = legacy_false_db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value_json, updated_at) VALUES ('focus.auto_start_break', 'false', 100)",
+                [],
+            )
+            .unwrap();
+        }
+        let legacy_false = legacy_false_db.load_settings().unwrap();
+        assert!(!legacy_false.auto_cycle);
+        assert!(!legacy_false.auto_start_break);
+
+        let legacy_true_db = Database::open_in_memory().unwrap();
+        {
+            let conn = legacy_true_db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value_json, updated_at) VALUES ('focus.auto_start_break', 'true', 100)",
+                [],
+            )
+            .unwrap();
+        }
+        let legacy_true = legacy_true_db.load_settings().unwrap();
+        assert!(legacy_true.auto_cycle);
+        assert!(legacy_true.auto_start_break);
+
+        // Explicit focus.auto_cycle wins over legacy key regardless of row order
+        let explicit_db = Database::open_in_memory().unwrap();
+        {
+            let conn = explicit_db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value_json, updated_at) VALUES ('focus.auto_cycle', 'false', 100)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value_json, updated_at) VALUES ('focus.auto_start_break', 'true', 100)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value_json, updated_at) VALUES ('focus.layout', '\"invalid\"', 100)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value_json, updated_at) VALUES ('focus.active_cycle_id', '\"   \"', 100)",
+                [],
+            )
+            .unwrap();
+        }
+        let explicit_loaded = explicit_db.load_settings().unwrap();
+        assert!(!explicit_loaded.auto_cycle);
+        assert!(explicit_loaded.auto_start_break);
+        assert_eq!(explicit_loaded.focus_layout, "sidebar");
+        assert_eq!(explicit_loaded.active_focus_cycle_id, "deep-work");
+    }
+
+    #[test]
+    fn focus_cycles_crud_protects_builtins_and_validates_bounds() {
+        let db = Database::open_in_memory().unwrap();
+        let initial = db.list_focus_cycles().unwrap();
+        assert_eq!(initial.len(), 3);
+        assert_eq!(initial[0].id, "deep-work");
+        assert_eq!(initial[1].id, "pomodoro");
+        assert_eq!(initial[2].id, "sprint");
+        assert!(initial.iter().all(|c| c.is_builtin));
+
+        assert_eq!(db.get_focus_cycle("pomodoro").unwrap().unwrap().focus_mins, 25);
+        assert!(db.get_focus_cycle("missing").unwrap().is_none());
+
+        for builtin_id in ["deep-work", "pomodoro", "sprint"] {
+            assert!(db
+                .save_focus_cycle(Some(builtin_id), "Hijack", 30, 5, 15, 4, 100)
+                .is_err());
+            assert!(db.delete_focus_cycle(builtin_id).is_err());
+        }
+
+        assert!(db.save_focus_cycle(None, "   ", 30, 5, 15, 4, 100).is_err());
+        assert!(db
+            .save_focus_cycle(None, &"x".repeat(41), 30, 5, 15, 4, 100)
+            .is_err());
+        assert!(db.save_focus_cycle(None, "Bad", 0, 5, 15, 4, 100).is_err());
+        assert!(db.save_focus_cycle(None, "Bad", 181, 5, 15, 4, 100).is_err());
+        assert!(db.save_focus_cycle(None, "Bad", 30, 0, 15, 4, 100).is_err());
+        assert!(db.save_focus_cycle(None, "Bad", 30, 61, 15, 4, 100).is_err());
+        assert!(db.save_focus_cycle(None, "Bad", 30, 5, 0, 4, 100).is_err());
+        assert!(db.save_focus_cycle(None, "Bad", 30, 5, 121, 4, 100).is_err());
+        assert!(db.save_focus_cycle(None, "Bad", 30, 5, 15, 0, 100).is_err());
+        assert!(db.save_focus_cycle(None, "Bad", 30, 5, 15, 13, 100).is_err());
+
+        let c1 = db
+            .save_focus_cycle(None, "  Writing Block  ", 45, 7, 20, 3, 100)
+            .unwrap();
+        assert!(!c1.id.is_empty());
+        assert!(!c1.is_builtin);
+        assert_eq!(c1.name, "Writing Block");
+        assert_eq!(c1.created_at, 100);
+        assert_eq!(c1.updated_at, 100);
+
+        let c2 = db
+            .save_focus_cycle(Some("   "), "Code Review", 20, 4, 12, 2, 200)
+            .unwrap();
+        assert!(!c2.id.is_empty());
+        assert_ne!(c2.id, c1.id);
+
+        let listed = db.list_focus_cycles().unwrap();
+        assert_eq!(listed.len(), 5);
+        assert_eq!(listed[3].id, c2.id);
+        assert_eq!(listed[4].id, c1.id);
+
+        let updated = db
+            .save_focus_cycle(Some(&c1.id), "Deep Writing", 60, 10, 25, 4, 300)
+            .unwrap();
+        assert_eq!(updated.id, c1.id);
+        assert_eq!(updated.name, "Deep Writing");
+        assert_eq!(updated.focus_mins, 60);
+        assert_eq!(updated.created_at, 100);
+        assert_eq!(updated.updated_at, 300);
+
+        let reordered = db.list_focus_cycles().unwrap();
+        assert_eq!(reordered[3].id, c1.id);
+        assert_eq!(reordered[4].id, c2.id);
+
+        assert!(db.delete_focus_cycle(&c2.id).unwrap());
+        assert!(!db.delete_focus_cycle(&c2.id).unwrap());
+        assert!(db.get_focus_cycle(&c2.id).unwrap().is_none());
+        assert_eq!(db.list_focus_cycles().unwrap().len(), 4);
     }
 }

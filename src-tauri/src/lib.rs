@@ -14,9 +14,9 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use db::Database;
 use models::{
-    AppSettings, CalcResult, ClipboardEntry, FilePreview, FileSearchItem, FocusStats,
-    FocusTimerStatus, LaunchActionKind, NoteEntry, OpenWindowItem, PickedColor, QuickReminder,
-    QuicklinkItem, ReminderDraft, RunningAppProcess, SearchResultItem, SnippetEntry,
+    AppSettings, CalcResult, ClipboardEntry, FilePreview, FileSearchItem, FocusCyclePreset,
+    FocusStats, FocusTimerStatus, LaunchActionKind, NoteEntry, OpenWindowItem, PickedColor,
+    QuickReminder, QuicklinkItem, ReminderDraft, RunningAppProcess, SearchResultItem, SnippetEntry,
     SystemInfoSnapshot, TaskItem,
 };
 use services::{
@@ -936,6 +936,183 @@ fn sync_focus_timer_ui(app: &AppHandle, status: &FocusTimerStatus, tooltip: &str
     }
 }
 
+fn default_focus_cycle() -> FocusCyclePreset {
+    focus_timer::find_builtin_focus_cycle(focus_timer::DEFAULT_CYCLE_ID)
+        .expect("built-in deep-work cycle missing")
+}
+
+fn resolve_focus_cycle_or_default(db: &Database, cycle_id: &str) -> FocusCyclePreset {
+    db.get_focus_cycle(cycle_id)
+        .ok()
+        .flatten()
+        .unwrap_or_else(default_focus_cycle)
+}
+
+fn save_focus_cycle_in_state(
+    db: &Database,
+    timer: &Mutex<focus_timer::FocusTimerState>,
+    id: Option<&str>,
+    name: &str,
+    focus_mins: u32,
+    short_break_mins: u32,
+    long_break_mins: u32,
+    sessions_before_long_break: u32,
+    now_ts: i64,
+) -> Result<(FocusCyclePreset, Option<(FocusTimerStatus, String)>), String> {
+    let saved = db.save_focus_cycle(
+        id,
+        name,
+        focus_mins,
+        short_break_mins,
+        long_break_mins,
+        sessions_before_long_break,
+        now_ts,
+    )?;
+    let sync = {
+        let mut guard = timer.lock().map_err(|e| e.to_string())?;
+        if guard.active_cycle.id == saved.id {
+            guard.refresh_active_cycle(saved.clone());
+            Some((guard.snapshot(), guard.tray_tooltip()))
+        } else {
+            None
+        }
+    };
+    Ok((saved, sync))
+}
+
+fn delete_focus_cycle_in_state(
+    db: &Database,
+    timer: &Mutex<focus_timer::FocusTimerState>,
+    id: &str,
+    now_ts: i64,
+) -> Result<(FocusTimerStatus, String, bool), String> {
+    let target_id = id.trim();
+    db.delete_focus_cycle(target_id)?;
+    let (status, tooltip, was_active) = {
+        let mut guard = timer.lock().map_err(|e| e.to_string())?;
+        if guard.active_cycle.id == target_id {
+            let status = guard.select_cycle(default_focus_cycle());
+            (status, guard.tray_tooltip(), true)
+        } else {
+            (guard.snapshot(), guard.tray_tooltip(), false)
+        }
+    };
+    if was_active {
+        db.save_active_focus_cycle_id(focus_timer::DEFAULT_CYCLE_ID, now_ts)?;
+    }
+    Ok((status, tooltip, was_active))
+}
+
+fn select_focus_cycle_in_state(
+    db: &Database,
+    timer: &Mutex<focus_timer::FocusTimerState>,
+    cycle_id: &str,
+    now_ts: i64,
+) -> Result<(FocusTimerStatus, String), String> {
+    let cycle = db
+        .get_focus_cycle(cycle_id)?
+        .ok_or_else(|| format!("Focus cycle not found: {cycle_id}"))?;
+    db.save_active_focus_cycle_id(&cycle.id, now_ts)?;
+    let mut guard = timer.lock().map_err(|e| e.to_string())?;
+    let status = guard.select_cycle(cycle);
+    Ok((status, guard.tray_tooltip()))
+}
+
+fn sync_focus_timer_with_settings(
+    timer: &mut focus_timer::FocusTimerState,
+    next_cycle: &FocusCyclePreset,
+    auto_cycle: bool,
+) -> Option<(FocusTimerStatus, String)> {
+    timer.auto_cycle = auto_cycle;
+    if timer.active_cycle.id != next_cycle.id {
+        let status = timer.select_cycle(next_cycle.clone());
+        Some((status, timer.tray_tooltip()))
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+fn list_focus_cycles(state: State<'_, AppState>) -> Result<Vec<FocusCyclePreset>, String> {
+    state.db.list_focus_cycles()
+}
+
+#[tauri::command]
+fn save_focus_cycle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: Option<String>,
+    name: String,
+    focus_mins: u32,
+    short_break_mins: u32,
+    long_break_mins: u32,
+    sessions_before_long_break: u32,
+) -> Result<FocusCyclePreset, String> {
+    let (saved, sync) = save_focus_cycle_in_state(
+        &state.db,
+        &state.focus_timer,
+        id.as_deref(),
+        &name,
+        focus_mins,
+        short_break_mins,
+        long_break_mins,
+        sessions_before_long_break,
+        Utc::now().timestamp(),
+    )?;
+    if let Some((status, tooltip)) = sync {
+        sync_focus_timer_ui(&app, &status, &tooltip);
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+fn delete_focus_cycle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<FocusTimerStatus, String> {
+    let (status, tooltip, was_active) = delete_focus_cycle_in_state(
+        &state.db,
+        &state.focus_timer,
+        &id,
+        Utc::now().timestamp(),
+    )?;
+    if was_active {
+        sync_focus_timer_ui(&app, &status, &tooltip);
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+fn select_focus_cycle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    cycle_id: String,
+) -> Result<FocusTimerStatus, String> {
+    let (status, tooltip) = select_focus_cycle_in_state(
+        &state.db,
+        &state.focus_timer,
+        &cycle_id,
+        Utc::now().timestamp(),
+    )?;
+    sync_focus_timer_ui(&app, &status, &tooltip);
+    Ok(status)
+}
+
+#[tauri::command]
+fn skip_focus_phase(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<FocusTimerStatus, String> {
+    let (status, tooltip) = {
+        let mut guard = state.focus_timer.lock().map_err(|e| e.to_string())?;
+        let s = guard.skip_phase();
+        (s, guard.tray_tooltip())
+    };
+    sync_focus_timer_ui(&app, &status, &tooltip);
+    Ok(status)
+}
+
 #[tauri::command]
 fn get_focus_timer(state: State<'_, AppState>) -> Result<FocusTimerStatus, String> {
     let guard = state.focus_timer.lock().map_err(|e| e.to_string())?;
@@ -974,18 +1151,15 @@ fn start_focus_timer(
     duration_secs: Option<u64>,
     label: Option<String>,
 ) -> Result<FocusTimerStatus, String> {
-    let (status, tooltip, last_focus_secs_to_save) = {
+    let (status, tooltip) = {
         let mut guard = state.focus_timer.lock().map_err(|e| e.to_string())?;
         let s = guard.start(&phase, duration_secs, label);
-        let save_secs = if s.phase == "focus" {
-            Some(guard.last_focus_secs)
-        } else {
-            None
-        };
-        (s, guard.tray_tooltip(), save_secs)
+        (s, guard.tray_tooltip())
     };
-    if let Some(secs) = last_focus_secs_to_save {
-        let _ = state.db.save_last_focus_secs(secs, Utc::now().timestamp());
+    if status.phase == "focus" && duration_secs.is_some_and(|s| s > 0) {
+        let _ = state
+            .db
+            .save_last_focus_secs(status.total_secs, Utc::now().timestamp());
     }
     sync_focus_timer_ui(&app, &status, &tooltip);
     Ok(status)
@@ -1143,6 +1317,10 @@ fn update_settings(
         "hex" | "hex_lower" | "rgb" | "hsl" => settings.color_picker_format.clone(),
         _ => "hex".to_string(),
     };
+    settings.focus_layout = db::normalize_focus_layout(&settings.focus_layout).to_string();
+    let next_focus_cycle =
+        resolve_focus_cycle_or_default(&state.db, &settings.active_focus_cycle_id);
+    settings.active_focus_cycle_id = next_focus_cycle.id.clone();
 
     let prev_hotkey = state
         .active_hotkey
@@ -1193,8 +1371,13 @@ fn update_settings(
 
     win32_focus::set_windows_autostart(settings.launch_at_startup)?;
     state.db.save_settings(&settings)?;
-    if let Ok(mut guard) = state.focus_timer.lock() {
-        guard.auto_start_break = settings.auto_start_break;
+    let timer_sync = if let Ok(mut guard) = state.focus_timer.lock() {
+        sync_focus_timer_with_settings(&mut guard, &next_focus_cycle, settings.auto_cycle)
+    } else {
+        None
+    };
+    if let Some((status, tooltip)) = timer_sync {
+        sync_focus_timer_ui(&app, &status, &tooltip);
     }
     file_search::invalidate_file_cache();
     let _ = state
@@ -1278,9 +1461,7 @@ pub fn run() {
                 .get_focus_stats(Utc::now().timestamp(), 0)
                 .map(|s| s.today_sessions)
                 .unwrap_or(0);
-            let initial_last_focus_secs = db
-                .load_last_focus_secs()
-                .unwrap_or(focus_timer::DEFAULT_FOCUS_SECS);
+            let initial_cycle = resolve_focus_cycle_or_default(&db, &settings.active_focus_cycle_id);
             let initial_color_history = db.load_color_history().unwrap_or_default();
 
             app.manage(AppState {
@@ -1293,8 +1474,8 @@ pub fn run() {
                 fx_rates: Mutex::new(fx_rates),
                 focus_timer: Mutex::new(focus_timer::FocusTimerState::restored(
                     initial_today_sessions,
-                    initial_last_focus_secs,
-                    settings.auto_start_break,
+                    initial_cycle,
+                    settings.auto_cycle,
                 )),
                 color_history: Mutex::new(initial_color_history),
                 is_compact_window: Mutex::new(false),
@@ -1498,6 +1679,11 @@ pub fn run() {
             start_focus_timer,
             toggle_focus_timer,
             reset_focus_timer,
+            skip_focus_phase,
+            list_focus_cycles,
+            save_focus_cycle,
+            delete_focus_cycle,
+            select_focus_cycle,
             get_color_history,
             pick_screen_color,
             add_quick_reminder,
@@ -1511,7 +1697,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::should_rebind_hotkey;
+    use super::*;
 
     #[test]
     fn skips_rebind_when_saved_hotkey_unchanged_despite_fallback() {
@@ -1532,5 +1718,155 @@ mod tests {
         ));
         assert!(!should_rebind_hotkey("Ctrl+Shift+V", "", "Ctrl+Shift+V"));
         assert!(should_rebind_hotkey("Ctrl+Shift+V", "Ctrl+Shift+V", ""));
+    }
+
+    #[test]
+    fn delete_active_cycle_resets_to_deep_work() {
+        let db = Database::open_in_memory().unwrap();
+        let custom = db
+            .save_focus_cycle(None, "Custom Flow", 30, 5, 15, 3, 100)
+            .unwrap();
+        let other = db
+            .save_focus_cycle(None, "Other Flow", 20, 4, 10, 2, 110)
+            .unwrap();
+        let timer = Mutex::new(focus_timer::FocusTimerState::default());
+
+        let (selected, _) =
+            select_focus_cycle_in_state(&db, &timer, &custom.id, 120).unwrap();
+        assert_eq!(selected.cycle_id, custom.id);
+        assert_eq!(selected.total_secs, 30 * 60);
+        assert_eq!(db.load_settings().unwrap().active_focus_cycle_id, custom.id);
+
+        // Start running and advance to session 2, then pause before deleting
+        {
+            let mut guard = timer.lock().unwrap();
+            guard.toggle_pause();
+            guard.skip_phase();
+            guard.skip_phase();
+            let snap = guard.toggle_pause();
+            assert_eq!(snap.phase, "focus");
+            assert!(!snap.is_running);
+            assert_eq!(snap.cycle_session, 2);
+        }
+
+        // Deleting an inactive cycle must NOT reset the active timer
+        let (unchanged, _, was_active) =
+            delete_focus_cycle_in_state(&db, &timer, &other.id, 130).unwrap();
+        assert!(!was_active);
+        assert_eq!(unchanged.cycle_id, custom.id);
+        assert_eq!(unchanged.phase, "focus");
+        assert_eq!(unchanged.cycle_session, 2);
+
+        // Resume active timer to test deletion while running as well
+        {
+            let mut guard = timer.lock().unwrap();
+            assert!(guard.toggle_pause().is_running);
+        }
+
+        let (reset_status, tooltip, was_active) =
+            delete_focus_cycle_in_state(&db, &timer, &custom.id, 140).unwrap();
+        assert!(was_active);
+        assert_eq!(reset_status.phase, "idle");
+        assert!(!reset_status.is_running);
+        assert_eq!(reset_status.cycle_id, focus_timer::DEFAULT_CYCLE_ID);
+        assert_eq!(reset_status.cycle_name, "Deep Work");
+        assert_eq!(reset_status.remaining_secs, 50 * 60);
+        assert_eq!(reset_status.total_secs, 50 * 60);
+        assert_eq!(reset_status.cycle_session, 1);
+        assert_eq!(reset_status.cycle_total_sessions, 4);
+        assert_eq!(tooltip, "Super Command Launcher");
+        assert_eq!(
+            db.load_settings().unwrap().active_focus_cycle_id,
+            focus_timer::DEFAULT_CYCLE_ID
+        );
+        assert!(db.get_focus_cycle(&custom.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn edit_active_cycle_refreshes_timer_non_destructively() {
+        let db = Database::open_in_memory().unwrap();
+        let custom = db
+            .save_focus_cycle(None, "Study", 40, 8, 20, 4, 100)
+            .unwrap();
+        let other = db
+            .save_focus_cycle(None, "Side Preset", 10, 2, 5, 2, 110)
+            .unwrap();
+        let timer = Mutex::new(focus_timer::FocusTimerState::default());
+
+        select_focus_cycle_in_state(&db, &timer, &custom.id, 120).unwrap();
+
+        // Editing an inactive preset leaves active timer untouched
+        let (_, other_sync) =
+            save_focus_cycle_in_state(&db, &timer, Some(&other.id), "Side Edited", 12, 3, 6, 2, 130)
+                .unwrap();
+        assert!(other_sync.is_none());
+
+        // Editing active preset while idle updates remaining_secs and total_secs
+        let (_, idle_sync) =
+            save_focus_cycle_in_state(&db, &timer, Some(&custom.id), "Study v2", 25, 5, 15, 4, 140)
+                .unwrap();
+        let (idle_status, _) = idle_sync.unwrap();
+        assert_eq!(idle_status.phase, "idle");
+        assert_eq!(idle_status.cycle_name, "Study v2");
+        assert_eq!(idle_status.remaining_secs, 25 * 60);
+        assert_eq!(idle_status.total_secs, 25 * 60);
+
+        // Advance active timer to session 4/4 with mid-session countdown
+        {
+            let mut guard = timer.lock().unwrap();
+            guard.toggle_pause();
+            for _ in 0..6 {
+                guard.skip_phase();
+            }
+            guard.remaining_secs = 777;
+            assert_eq!(guard.snapshot().cycle_session, 4);
+        }
+
+        // Shrinking sessions_before_long_break preserves countdown and clamps cycle_session <= new_N
+        let (_, active_sync) =
+            save_focus_cycle_in_state(&db, &timer, Some(&custom.id), "Study Compact", 60, 6, 18, 2, 150)
+                .unwrap();
+        let (active_status, _) = active_sync.unwrap();
+        assert_eq!(active_status.phase, "focus");
+        assert!(active_status.is_running);
+        assert_eq!(active_status.remaining_secs, 777);
+        assert_eq!(active_status.cycle_name, "Study Compact");
+        assert_eq!(active_status.cycle_session, 2);
+        assert_eq!(active_status.cycle_total_sessions, 2);
+        assert_eq!(active_status.next_phase, "long_break");
+        assert_eq!(active_status.next_phase_secs, 18 * 60);
+    }
+
+    #[test]
+    fn resolves_startup_cycle_and_syncs_update_settings() {
+        let db = Database::open_in_memory().unwrap();
+        let custom = db
+            .save_focus_cycle(None, "Startup Custom", 35, 7, 21, 3, 100)
+            .unwrap();
+        assert_eq!(resolve_focus_cycle_or_default(&db, &custom.id).id, custom.id);
+        assert_eq!(
+            resolve_focus_cycle_or_default(&db, "deleted-or-unknown").id,
+            focus_timer::DEFAULT_CYCLE_ID
+        );
+
+        let mut timer = focus_timer::FocusTimerState::restored(
+            0,
+            resolve_focus_cycle_or_default(&db, &custom.id),
+            true,
+        );
+        // Same cycle ID, only auto_cycle changes -> no timer reset
+        assert!(sync_focus_timer_with_settings(&mut timer, &custom, false).is_none());
+        assert!(!timer.auto_cycle);
+
+        // Switching cycle ID in settings resets timer to the newly selected cycle
+        let pomodoro = db.get_focus_cycle("pomodoro").unwrap().unwrap();
+        let (status, _) = sync_focus_timer_with_settings(&mut timer, &pomodoro, true).unwrap();
+        assert!(timer.auto_cycle);
+        assert_eq!(status.cycle_id, "pomodoro");
+        assert_eq!(status.phase, "idle");
+        assert_eq!(status.total_secs, 25 * 60);
+
+        // Unknown cycle ID rejected by select_focus_cycle_in_state
+        assert!(select_focus_cycle_in_state(&db, &Mutex::new(timer), "nope", 200).is_err());
     }
 }
