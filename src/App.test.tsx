@@ -3549,4 +3549,35 @@ describe("Super Command Launcher UI", () => {
       });
     });
   });
+
+  it("displays application version in Launcher Settings sidebar and General tab", async () => {
+    vi.mocked(api.searchRoot).mockResolvedValueOnce({
+      calculator: null,
+      items: [
+        {
+          id: "builtin:settings",
+          kind: "command",
+          name: "Settings",
+          subtitle: "Open Preferences",
+          execPath: "",
+          launchTarget: "",
+          sourceKind: "builtin",
+          isPinned: false,
+          frecencyScore: 0,
+          matchScore: 100,
+          hitCount: 0,
+        },
+      ],
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByText("Settings"));
+
+    expect(await screen.findByTestId("settings-app-version")).toHaveTextContent(
+      "v0.2.0"
+    );
+    expect(screen.getByTestId("settings-general-version")).toHaveTextContent(
+      "v0.2.0"
+    );
+  });
 });

@@ -1107,7 +1107,51 @@ kbd {
   padding: 10px 8px;
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.settings-nav-list {
+  display: flex;
+  flex-direction: column;
   gap: 3px;
+}
+
+.settings-sidebar-version {
+  margin-top: auto;
+  padding: 8px 10px 2px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.settings-version-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-version-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 1px 7px;
+  flex-shrink: 0;
+}
+
+.settings-version-pill {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-primary);
 }
 
 .settings-nav-btn {
