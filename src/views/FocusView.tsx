@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BarChart3,
   Clock,
+  Flame,
   Focus,
   GanttChart,
   ListChecks,
@@ -443,6 +444,7 @@ export function FocusView({
 
   const todaySessions = stats?.todaySessions ?? current.completedSessions;
   const todayMins = Math.round((stats?.todaySecs ?? 0) / 60);
+  const streakDays = stats?.currentStreakDays ?? 0;
   const goalSessions = stats?.dailyGoal.dailySessions ?? 4;
   const goalMinutes = stats?.dailyGoal.dailyMinutes ?? 120;
   const sessionGoalPct = Math.min(
@@ -578,6 +580,22 @@ export function FocusView({
           })}
         </div>
 
+        {streakDays > 0 && (
+          <span
+            className="pill focus-streak-pill"
+            data-testid="focus-streak-pill"
+            title={`${streakDays}-day focus streak`}
+            aria-label={`${streakDays} day focus streak`}
+          >
+            <Flame
+              size={12}
+              className="focus-flame-icon active"
+              fill="currentColor"
+              aria-hidden="true"
+            />
+            <span>{streakDays}d</span>
+          </span>
+        )}
         <span className="pill focus-session-pill">{todaySessions} sessions</span>
       </div>
 
@@ -588,7 +606,7 @@ export function FocusView({
               <span className="focus-kpi-label">Today</span>
               <strong className="focus-kpi-value">{todayMins}m</strong>
               <span className="focus-kpi-sub">
-                {todaySessions} sessions completed
+                {todaySessions} sessions
               </span>
             </div>
             <div className="focus-kpi-card">
@@ -597,9 +615,7 @@ export function FocusView({
                 {formatDurationMinutes(stats?.weekSecs ?? 0)}
               </strong>
               <span className="focus-kpi-sub">
-                {(stats?.currentStreakDays ?? 0) > 0
-                  ? `${stats?.currentStreakDays}d Streak`
-                  : "Start a streak today"}
+                {stats?.weekSessions ?? 0} sessions
               </span>
             </div>
             <div className="focus-kpi-card">
@@ -608,7 +624,28 @@ export function FocusView({
                 {formatDurationMinutes(stats?.totalSecs ?? 0)}
               </strong>
               <span className="focus-kpi-sub">
-                {stats?.totalSessions ?? 0} total sessions
+                {stats?.totalSessions ?? 0} total
+              </span>
+            </div>
+            <div
+              className={`focus-kpi-card${streakDays > 0 ? " focus-kpi-flame" : ""}`}
+              data-testid="focus-streak-kpi"
+            >
+              <span className="focus-kpi-label">Active Days</span>
+              <strong
+                className="focus-kpi-value focus-streak-value"
+                aria-label={`${streakDays} day focus streak`}
+              >
+                <Flame
+                  size={18}
+                  className={`focus-flame-icon${streakDays > 0 ? " active" : ""}`}
+                  fill={streakDays > 0 ? "currentColor" : "none"}
+                  aria-hidden="true"
+                />
+                <span>{streakDays}d</span>
+              </strong>
+              <span className={`focus-kpi-sub${streakDays > 0 ? " flame" : ""}`}>
+                {streakDays > 0 ? "Keep it going" : "Start today"}
               </span>
             </div>
           </div>

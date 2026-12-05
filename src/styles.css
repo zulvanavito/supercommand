@@ -1982,6 +1982,28 @@ kbd {
   flex-shrink: 0;
 }
 
+.focus-streak-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: color-mix(in srgb, #f97316 88%, var(--text-primary));
+  background: color-mix(in srgb, #f97316 14%, var(--bg-elevated));
+  border-color: color-mix(in srgb, #f97316 32%, var(--border-subtle));
+}
+
+.focus-flame-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.focus-flame-icon.active {
+  color: #f97316;
+}
+
 .focus-icon-square {
   width: 26px;
   height: 26px;
@@ -2926,7 +2948,7 @@ kbd {
 
 .focus-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -2938,6 +2960,20 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.focus-kpi-flame {
+  border-color: color-mix(in srgb, #f97316 32%, var(--border-subtle));
+}
+
+.focus-streak-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.focus-kpi-sub.flame {
+  color: color-mix(in srgb, #f97316 88%, var(--text-primary));
 }
 
 .focus-kpi-label {

@@ -1614,9 +1614,17 @@ describe("Super Command Launcher UI", () => {
       );
     });
 
+    const headerStreak = await screen.findByTestId("focus-streak-pill");
+    expect(headerStreak).toHaveTextContent("2d");
+    expect(headerStreak.querySelector("svg")).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("tab", { name: /Stats/i }));
     expect(await screen.findByText("Build Stats Feature")).toBeInTheDocument();
-    expect(screen.getByText(/2d Streak/i)).toBeInTheDocument();
+    const streakKpi = screen.getByTestId("focus-streak-kpi");
+    expect(streakKpi).toHaveTextContent("2d");
+    expect(streakKpi).toHaveTextContent("Keep it going");
+    expect(streakKpi.querySelector("svg")).toBeInTheDocument();
+    expect(streakKpi).not.toHaveTextContent(/Streak/i);
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Goal" }));
     fireEvent.change(screen.getByLabelText("Goal sessions"), {
