@@ -167,12 +167,15 @@ export function App() {
   const clipQueryRef = useRef(clipQuery);
   const viewRef = useRef(view);
   const settingsRef = useRef(settings);
+  const committedSettingsRef = useRef(settings);
+  const patchSeqRef = useRef(0);
+  const committedSeqRef = useRef(0);
+  const focusSyncedCycleRef = useRef<string | null>(null);
   const statusTimerRef = useRef<number | null>(null);
   const fxSyncInFlightRef = useRef(false);
   queryRef.current = query;
   clipQueryRef.current = clipQuery;
   viewRef.current = view;
-  settingsRef.current = settings;
 
   const isCompactBar =
     view === "root" &&
@@ -230,11 +233,69 @@ export function App() {
     }
   }, []);
 
-  const patchSettings = useCallback((patch: Partial<AppSettings>) => {
-    const next = { ...settingsRef.current, ...patch };
-    setSettings(next);
-    void api.updateSettings(next).then(setSettings).catch(() => {});
+  const handleFocusStatusChange = useCallback((next: FocusTimerStatus) => {
+    setFocusTimer(next);
+    const nextCycleId = next.cycleId?.trim();
+    if (!nextCycleId) return;
+    focusSyncedCycleRef.current = nextCycleId;
+    if (nextCycleId !== settingsRef.current.activeFocusCycleId) {
+      settingsRef.current = {
+        ...settingsRef.current,
+        activeFocusCycleId: nextCycleId,
+      };
+      committedSettingsRef.current = {
+        ...committedSettingsRef.current,
+        activeFocusCycleId: nextCycleId,
+      };
+      setSettings((prev) =>
+        prev.activeFocusCycleId === nextCycleId
+          ? prev
+          : { ...prev, activeFocusCycleId: nextCycleId }
+      );
+    }
   }, []);
+
+  const commitSettingsResponse = useCallback(
+    (seq: number, sentCycleId: string, saved: AppSettings) => {
+      const currentCycleId = settingsRef.current.activeFocusCycleId;
+      const resolved =
+        currentCycleId !== sentCycleId
+          ? { ...saved, activeFocusCycleId: currentCycleId }
+          : saved;
+      if (seq > committedSeqRef.current) {
+        committedSeqRef.current = seq;
+        committedSettingsRef.current = resolved;
+      }
+      if (seq !== patchSeqRef.current) return;
+      settingsRef.current = resolved;
+      setSettings(resolved);
+    },
+    []
+  );
+
+  const patchSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      const seq = ++patchSeqRef.current;
+      const next = { ...settingsRef.current, ...patch };
+      const sentCycleId = next.activeFocusCycleId;
+      settingsRef.current = next;
+      setSettings(next);
+
+      void api
+        .updateSettings(next)
+        .then((saved) => {
+          commitSettingsResponse(seq, sentCycleId, saved);
+        })
+        .catch((err) => {
+          if (seq !== patchSeqRef.current) return;
+          const rollback = committedSettingsRef.current;
+          settingsRef.current = rollback;
+          setSettings(rollback);
+          flashStatus(err ? String(err) : "Failed to save settings");
+        });
+    },
+    [commitSettingsResponse, flashStatus]
+  );
 
   useEffect(() => {
     applyAppearanceTheme(settings.accentColor, settings.backgroundColor, {
@@ -265,7 +326,15 @@ export function App() {
   useEffect(() => {
     let active = true;
     void api.getSettings().then((s) => {
-      if (active) setSettings(s);
+      if (!active || patchSeqRef.current !== 0) return;
+      const syncedCycleId = focusSyncedCycleRef.current;
+      const resolved =
+        syncedCycleId && syncedCycleId !== s.activeFocusCycleId
+          ? { ...s, activeFocusCycleId: syncedCycleId }
+          : s;
+      committedSettingsRef.current = resolved;
+      settingsRef.current = resolved;
+      setSettings(resolved);
     }).catch(() => {});
 
     void api.getHotkeyStatus().then((st) => {
@@ -378,7 +447,7 @@ export function App() {
 
     register(
       api.onFocusTimerUpdated((next) => {
-        setFocusTimer(next);
+        handleFocusStatusChange(next);
       })
     );
 
@@ -415,7 +484,7 @@ export function App() {
       active = false;
       for (const fn of cleanups) fn();
     };
-  }, [flashStatus, loadClipboard, loadRoot]);
+  }, [flashStatus, handleFocusStatusChange, loadClipboard, loadRoot]);
 
   const handlePickColor = useCallback(async () => {
     try {
@@ -509,8 +578,13 @@ export function App() {
     }
     if (item.id === "builtin:settings") {
       await api.launchAppItem(item.id, "open").catch(() => {});
-      const fresh = await api.getSettings().catch(() => settings);
-      setSettings(fresh);
+      const seqAtStart = patchSeqRef.current;
+      const fresh = await api.getSettings().catch(() => settingsRef.current);
+      if (patchSeqRef.current === seqAtStart) {
+        committedSettingsRef.current = fresh;
+        settingsRef.current = fresh;
+        setSettings(fresh);
+      }
       setView("settings");
       return;
     }
@@ -840,7 +914,7 @@ export function App() {
           onToggleAutoStartBreak={(enabled) => {
             patchSettings({ autoCycle: enabled, autoStartBreak: enabled });
           }}
-          onStatusChange={setFocusTimer}
+          onStatusChange={handleFocusStatusChange}
           onBack={() => {
             setView("root");
             setFocusNonce((n) => n + 1);
@@ -896,8 +970,9 @@ export function App() {
           activeHotkey={activeHotkey}
           hotkeyWarning={hotkeyWarning}
           onSave={async (next) => {
+            const seq = ++patchSeqRef.current;
             const updated = await api.updateSettings(next);
-            setSettings(updated);
+            commitSettingsResponse(seq, next.activeFocusCycleId, updated);
             const st = await api.getHotkeyStatus().catch(() => null);
             if (st) {
               setActiveHotkey(st.activeHotkey);

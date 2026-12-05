@@ -164,6 +164,7 @@ export function FocusCycleForm({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     const res = validateCycleDraft({
       name,
       focusMins,
@@ -425,6 +426,7 @@ export function FocusCycleList({
                   type="button"
                   className={`icon-btn${isActive ? " active" : ""}`}
                   aria-pressed={isActive}
+                  aria-label={`Use cycle ${cycle.name}`}
                   onClick={() => onSelectCycle(cycle.id)}
                 >
                   {isActive ? (

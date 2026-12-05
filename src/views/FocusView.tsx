@@ -145,8 +145,8 @@ export function FocusView({
     cycleName: "Deep Work",
     cycleSession: 1,
     cycleTotalSessions: 4,
-    nextPhase: "short_break",
-    nextPhaseSecs: 10 * 60,
+    nextPhase: "focus",
+    nextPhaseSecs: 3000,
     cycleCompleted: false,
   };
 
