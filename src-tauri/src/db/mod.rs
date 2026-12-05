@@ -1910,6 +1910,9 @@ mod tests {
             custom_search_folders: vec![r"D:\01 Projects".to_string()],
             color_picker_format: "rgb".to_string(),
             auto_start_break: true,
+            focus_layout: "sidebar".to_string(),
+            active_focus_cycle_id: "deep-work".to_string(),
+            auto_cycle: true,
         };
         db.save_settings(&custom).unwrap();
         let loaded = db.load_settings().unwrap();

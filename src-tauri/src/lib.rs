@@ -974,18 +974,15 @@ fn start_focus_timer(
     duration_secs: Option<u64>,
     label: Option<String>,
 ) -> Result<FocusTimerStatus, String> {
-    let (status, tooltip, last_focus_secs_to_save) = {
+    let (status, tooltip) = {
         let mut guard = state.focus_timer.lock().map_err(|e| e.to_string())?;
         let s = guard.start(&phase, duration_secs, label);
-        let save_secs = if s.phase == "focus" {
-            Some(guard.last_focus_secs)
-        } else {
-            None
-        };
-        (s, guard.tray_tooltip(), save_secs)
+        (s, guard.tray_tooltip())
     };
-    if let Some(secs) = last_focus_secs_to_save {
-        let _ = state.db.save_last_focus_secs(secs, Utc::now().timestamp());
+    if status.phase == "focus" && duration_secs.is_some_and(|s| s > 0) {
+        let _ = state
+            .db
+            .save_last_focus_secs(status.total_secs, Utc::now().timestamp());
     }
     sync_focus_timer_ui(&app, &status, &tooltip);
     Ok(status)
@@ -1194,7 +1191,7 @@ fn update_settings(
     win32_focus::set_windows_autostart(settings.launch_at_startup)?;
     state.db.save_settings(&settings)?;
     if let Ok(mut guard) = state.focus_timer.lock() {
-        guard.auto_start_break = settings.auto_start_break;
+        guard.auto_cycle = settings.auto_cycle;
     }
     file_search::invalidate_file_cache();
     let _ = state
@@ -1278,9 +1275,9 @@ pub fn run() {
                 .get_focus_stats(Utc::now().timestamp(), 0)
                 .map(|s| s.today_sessions)
                 .unwrap_or(0);
-            let initial_last_focus_secs = db
-                .load_last_focus_secs()
-                .unwrap_or(focus_timer::DEFAULT_FOCUS_SECS);
+            let initial_cycle = focus_timer::find_builtin_focus_cycle(&settings.active_focus_cycle_id)
+                .or_else(|| focus_timer::find_builtin_focus_cycle(focus_timer::DEFAULT_CYCLE_ID))
+                .expect("built-in deep-work cycle missing");
             let initial_color_history = db.load_color_history().unwrap_or_default();
 
             app.manage(AppState {
@@ -1293,8 +1290,8 @@ pub fn run() {
                 fx_rates: Mutex::new(fx_rates),
                 focus_timer: Mutex::new(focus_timer::FocusTimerState::restored(
                     initial_today_sessions,
-                    initial_last_focus_secs,
-                    settings.auto_start_break,
+                    initial_cycle,
+                    settings.auto_cycle,
                 )),
                 color_history: Mutex::new(initial_color_history),
                 is_compact_window: Mutex::new(false),

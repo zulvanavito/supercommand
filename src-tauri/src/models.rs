@@ -91,6 +91,12 @@ pub struct AppSettings {
     pub color_picker_format: String,
     #[serde(default)]
     pub auto_start_break: bool,
+    #[serde(default = "default_focus_layout")]
+    pub focus_layout: String,
+    #[serde(default = "default_active_focus_cycle_id")]
+    pub active_focus_cycle_id: String,
+    #[serde(default = "default_auto_cycle")]
+    pub auto_cycle: bool,
 }
 
 fn default_clipboard_hotkey() -> String {
@@ -129,6 +135,18 @@ fn default_color_picker_format() -> String {
     "hex".to_string()
 }
 
+fn default_focus_layout() -> String {
+    "sidebar".to_string()
+}
+
+fn default_active_focus_cycle_id() -> String {
+    "deep-work".to_string()
+}
+
+fn default_auto_cycle() -> bool {
+    true
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -153,6 +171,9 @@ impl Default for AppSettings {
             custom_search_folders: Vec::new(),
             color_picker_format: default_color_picker_format(),
             auto_start_break: false,
+            focus_layout: default_focus_layout(),
+            active_focus_cycle_id: default_active_focus_cycle_id(),
+            auto_cycle: default_auto_cycle(),
         }
     }
 }
@@ -188,6 +209,20 @@ pub struct FilePreview {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct FocusCyclePreset {
+    pub id: String,
+    pub name: String,
+    pub focus_mins: u32,
+    pub short_break_mins: u32,
+    pub long_break_mins: u32,
+    pub sessions_before_long_break: u32,
+    pub is_builtin: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct FocusTimerStatus {
     pub phase: String, // "idle" | "focus" | "short_break" | "long_break"
     pub remaining_secs: u64,
@@ -195,6 +230,13 @@ pub struct FocusTimerStatus {
     pub is_running: bool,
     pub label: String,
     pub completed_sessions: u32,
+    pub cycle_id: String,
+    pub cycle_name: String,
+    pub cycle_session: u32,
+    pub cycle_total_sessions: u32,
+    pub next_phase: String, // "focus" | "short_break" | "long_break" | "complete"
+    pub next_phase_secs: u64,
+    pub cycle_completed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
