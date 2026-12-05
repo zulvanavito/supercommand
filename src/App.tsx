@@ -6,6 +6,7 @@ import { applyAppearanceTheme } from "./theme";
 import type {
   AppSettings,
   ClipboardEntry,
+  FocusCyclePreset,
   FocusTimerStatus,
   LaunchActionKind,
   LauncherView,
@@ -154,6 +155,7 @@ export function App() {
   const [hotkeyWarning, setHotkeyWarning] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [focusTimer, setFocusTimer] = useState<FocusTimerStatus | null>(null);
+  const [focusCycles, setFocusCycles] = useState<FocusCyclePreset[]>([]);
   const [pickedColor, setPickedColor] = useState<PickedColor | null>(null);
   const [colorHistory, setColorHistory] = useState<PickedColor[]>([]);
   const [activeReminders, setActiveReminders] = useState<QuickReminder[]>([]);
@@ -219,6 +221,21 @@ export function App() {
     }
   }, [flashStatus]);
 
+  const loadFocusCycles = useCallback(async () => {
+    try {
+      const rows = await api.listFocusCycles();
+      setFocusCycles(rows);
+    } catch {
+      // Keep existing cycles if fetch fails.
+    }
+  }, []);
+
+  const patchSettings = useCallback((patch: Partial<AppSettings>) => {
+    const next = { ...settingsRef.current, ...patch };
+    setSettings(next);
+    void api.updateSettings(next).then(setSettings).catch(() => {});
+  }, []);
+
   useEffect(() => {
     applyAppearanceTheme(settings.accentColor, settings.backgroundColor, {
       fontFamily: settings.fontFamily,
@@ -260,6 +277,10 @@ export function App() {
 
     void api.getFocusTimer().then((st) => {
       if (active) setFocusTimer(st);
+    }).catch(() => {});
+
+    void api.listFocusCycles().then((rows) => {
+      if (active) setFocusCycles(rows);
     }).catch(() => {});
 
     void api.getColorHistory().then((rows) => {
@@ -333,6 +354,7 @@ export function App() {
         if (targetView === "focus") {
           setView("focus");
           setFocusNonce((n) => n + 1);
+          void loadFocusCycles();
           return;
         }
         if (targetView === "color") {
@@ -802,11 +824,21 @@ export function App() {
       {view === "focus" && (
         <FocusView
           status={focusTimer}
+          focusLayout={settings.focusLayout}
+          cycles={focusCycles}
+          onChangeFocusLayout={(layout) => {
+            patchSettings({ focusLayout: layout });
+          }}
+          onReloadCycles={() => {
+            void loadFocusCycles();
+          }}
+          autoCycle={settings.autoCycle}
+          onToggleAutoCycle={(enabled) => {
+            patchSettings({ autoCycle: enabled, autoStartBreak: enabled });
+          }}
           autoStartBreak={settings.autoStartBreak}
           onToggleAutoStartBreak={(enabled) => {
-            const next = { ...settingsRef.current, autoStartBreak: enabled };
-            setSettings(next);
-            void api.updateSettings(next).then(setSettings).catch(() => {});
+            patchSettings({ autoCycle: enabled, autoStartBreak: enabled });
           }}
           onStatusChange={setFocusTimer}
           onBack={() => {

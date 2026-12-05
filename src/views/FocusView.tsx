@@ -2,10 +2,21 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, BarChart3, ChevronRight, Pause, Play, RotateCcw, Timer, Trash2 } from "lucide-react";
 import { api } from "../api/tauri";
 import { SuperCommandMiniLogo } from "../components/SuperCommandLogo";
-import type { FocusStats, FocusTimerStatus } from "../types";
+import type {
+  FocusCyclePreset,
+  FocusLayoutMode,
+  FocusStats,
+  FocusTimerStatus,
+} from "../types";
 
 interface FocusViewProps {
   status: FocusTimerStatus | null;
+  focusLayout?: FocusLayoutMode;
+  cycles?: FocusCyclePreset[];
+  onChangeFocusLayout?: (layout: FocusLayoutMode) => void;
+  onReloadCycles?: () => void;
+  autoCycle?: boolean;
+  onToggleAutoCycle?: (enabled: boolean) => void;
   autoStartBreak?: boolean;
   onToggleAutoStartBreak?: (enabled: boolean) => void;
   onStatusChange: (next: FocusTimerStatus) => void;
@@ -46,6 +57,17 @@ export function formatFocusPhase(phase: string): string {
   return "Ready";
 }
 
+export function formatFocusCompactBadge(status: FocusTimerStatus): string {
+  const phaseLabel = formatFocusPhase(status.phase);
+  const progress =
+    status.cycleTotalSessions > 1 && status.cycleSession > 0
+      ? ` ${status.cycleSession}/${status.cycleTotalSessions}`
+      : "";
+  const clock = formatFocusClock(status.remainingSecs);
+  const paused = status.isRunning ? "" : " (Paused)";
+  return `${phaseLabel}${progress} · ${clock}${paused}`;
+}
+
 function formatDurationMinutes(secs: number): string {
   const mins = Math.round(secs / 60);
   if (mins < 60) return `${mins}m`;
@@ -79,6 +101,12 @@ function getHeroMicrocopy(current: FocusTimerStatus): string {
 
 export function FocusView({
   status,
+  focusLayout: _focusLayout,
+  cycles: _cycles,
+  onChangeFocusLayout: _onChangeFocusLayout,
+  onReloadCycles: _onReloadCycles,
+  autoCycle: _autoCycle,
+  onToggleAutoCycle: _onToggleAutoCycle,
   autoStartBreak = false,
   onToggleAutoStartBreak,
   onStatusChange,
@@ -91,6 +119,13 @@ export function FocusView({
     isRunning: false,
     label: "",
     completedSessions: 0,
+    cycleId: "deep-work",
+    cycleName: "Deep Work",
+    cycleSession: 1,
+    cycleTotalSessions: 4,
+    nextPhase: "short_break",
+    nextPhaseSecs: 10 * 60,
+    cycleCompleted: false,
   };
   const [activeTab, setActiveTab] = useState<"timer" | "stats">("timer");
   const [taskLabel, setTaskLabel] = useState(current.label);

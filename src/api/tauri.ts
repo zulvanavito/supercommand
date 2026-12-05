@@ -5,6 +5,7 @@ import type {
   ClipboardEntry,
   FilePreview,
   FileSearchItem,
+  FocusCyclePreset,
   FocusStats,
   FocusTimerStatus,
   HotkeyStatus,
@@ -181,6 +182,35 @@ export const api = {
   },
   resetFocusTimer(): Promise<FocusTimerStatus> {
     return invoke<FocusTimerStatus>("reset_focus_timer");
+  },
+  listFocusCycles(): Promise<FocusCyclePreset[]> {
+    return invoke<FocusCyclePreset[]>("list_focus_cycles");
+  },
+  saveFocusCycle(input: {
+    id: string | null;
+    name: string;
+    focusMins: number;
+    shortBreakMins: number;
+    longBreakMins: number;
+    sessionsBeforeLongBreak: number;
+  }): Promise<FocusCyclePreset> {
+    return invoke<FocusCyclePreset>("save_focus_cycle", {
+      id: input.id,
+      name: input.name,
+      focusMins: input.focusMins,
+      shortBreakMins: input.shortBreakMins,
+      longBreakMins: input.longBreakMins,
+      sessionsBeforeLongBreak: input.sessionsBeforeLongBreak,
+    });
+  },
+  deleteFocusCycle(id: string): Promise<FocusTimerStatus> {
+    return invoke<FocusTimerStatus>("delete_focus_cycle", { id });
+  },
+  selectFocusCycle(cycleId: string): Promise<FocusTimerStatus> {
+    return invoke<FocusTimerStatus>("select_focus_cycle", { cycleId });
+  },
+  skipFocusPhase(): Promise<FocusTimerStatus> {
+    return invoke<FocusTimerStatus>("skip_focus_phase");
   },
   getFocusStats(): Promise<FocusStats> {
     return invoke<FocusStats>("get_focus_stats");

@@ -50,6 +50,13 @@ vi.mock("./api/tauri", () => ({
       isRunning: false,
       label: "",
       completedSessions: 0,
+      cycleId: "deep-work",
+      cycleName: "Deep Work",
+      cycleSession: 1,
+      cycleTotalSessions: 4,
+      nextPhase: "short_break",
+      nextPhaseSecs: 600,
+      cycleCompleted: false,
     }),
     startFocusTimer: vi.fn().mockImplementation(async (phase: string, durationSecs?: number, label?: string) => ({
       phase,
@@ -58,6 +65,13 @@ vi.mock("./api/tauri", () => ({
       isRunning: true,
       label: label ?? "",
       completedSessions: 0,
+      cycleId: "deep-work",
+      cycleName: "Deep Work",
+      cycleSession: 1,
+      cycleTotalSessions: 4,
+      nextPhase: "short_break",
+      nextPhaseSecs: 600,
+      cycleCompleted: false,
     })),
     toggleFocusTimer: vi.fn().mockResolvedValue({
       phase: "focus",
@@ -66,6 +80,13 @@ vi.mock("./api/tauri", () => ({
       isRunning: false,
       label: "",
       completedSessions: 0,
+      cycleId: "deep-work",
+      cycleName: "Deep Work",
+      cycleSession: 1,
+      cycleTotalSessions: 4,
+      nextPhase: "short_break",
+      nextPhaseSecs: 600,
+      cycleCompleted: false,
     }),
     resetFocusTimer: vi.fn().mockResolvedValue({
       phase: "idle",
@@ -74,7 +95,53 @@ vi.mock("./api/tauri", () => ({
       isRunning: false,
       label: "",
       completedSessions: 0,
+      cycleId: "deep-work",
+      cycleName: "Deep Work",
+      cycleSession: 1,
+      cycleTotalSessions: 4,
+      nextPhase: "short_break",
+      nextPhaseSecs: 600,
+      cycleCompleted: false,
     }),
+    listFocusCycles: vi.fn().mockResolvedValue([
+      {
+        id: "deep-work",
+        name: "Deep Work",
+        focusMins: 50,
+        shortBreakMins: 10,
+        longBreakMins: 30,
+        sessionsBeforeLongBreak: 4,
+        isBuiltin: true,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      {
+        id: "pomodoro",
+        name: "Pomodoro",
+        focusMins: 25,
+        shortBreakMins: 5,
+        longBreakMins: 15,
+        sessionsBeforeLongBreak: 4,
+        isBuiltin: true,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      {
+        id: "sprint",
+        name: "Sprint",
+        focusMins: 15,
+        shortBreakMins: 3,
+        longBreakMins: 10,
+        sessionsBeforeLongBreak: 4,
+        isBuiltin: true,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ]),
+    saveFocusCycle: vi.fn(),
+    deleteFocusCycle: vi.fn(),
+    selectFocusCycle: vi.fn(),
+    skipFocusPhase: vi.fn(),
     getFocusStats: vi.fn().mockResolvedValue({
       todaySessions: 0,
       todaySecs: 0,
@@ -128,6 +195,9 @@ const baseSettings = {
   customSearchFolders: [],
   colorPickerFormat: "hex",
   autoStartBreak: false,
+  focusLayout: "sidebar",
+  activeFocusCycleId: "deep-work",
+  autoCycle: true,
 };
 
 function selectCustomOption(label: string, optionName: string | RegExp) {
@@ -824,6 +894,13 @@ describe("Super Command Launcher UI", () => {
       isRunning: true,
       label: "Write docs",
       completedSessions: 0,
+      cycleId: "single",
+      cycleName: "Single",
+      cycleSession: 1,
+      cycleTotalSessions: 1,
+      nextPhase: "long_break",
+      nextPhaseSecs: 900,
+      cycleCompleted: false,
     });
     vi.mocked(api.searchRoot).mockResolvedValueOnce({
       calculator: null,
@@ -968,6 +1045,13 @@ describe("Super Command Launcher UI", () => {
       isRunning: true,
       label: "Deep work",
       completedSessions: 0,
+      cycleId: "single",
+      cycleName: "Single",
+      cycleSession: 1,
+      cycleTotalSessions: 1,
+      nextPhase: "long_break",
+      nextPhaseSecs: 900,
+      cycleCompleted: false,
     });
     vi.mocked(api.searchRoot).mockResolvedValue({
       calculator: null,
@@ -2461,5 +2545,89 @@ describe("Super Command Launcher UI", () => {
     expect(
       screen.getByRole("tabpanel", { name: "Appearance" })
     ).toBeInTheDocument();
+  });
+
+  it("displays focus cycle progress in Root Search footer and searchbar pill", async () => {
+    vi.mocked(api.getFocusTimer).mockResolvedValueOnce({
+      phase: "focus",
+      remainingSecs: 1500,
+      totalSecs: 1500,
+      isRunning: true,
+      label: "Deep work",
+      completedSessions: 1,
+      cycleId: "deep-work",
+      cycleName: "Deep Work",
+      cycleSession: 2,
+      cycleTotalSessions: 4,
+      nextPhase: "short_break",
+      nextPhaseSecs: 600,
+      cycleCompleted: false,
+    });
+    vi.mocked(api.searchRoot).mockResolvedValue({
+      calculator: null,
+      items: [],
+    });
+
+    const { unmount } = render(<App />);
+    const footerFocus = await screen.findByTestId("footer-focus-status");
+    expect(footerFocus).toHaveTextContent("Focus 2/4 · 25:00");
+    unmount();
+
+    vi.mocked(api.getSettings).mockResolvedValueOnce({
+      ...baseSettings,
+      rootDisplayMode: "search_bar_only",
+    });
+    vi.mocked(api.getFocusTimer).mockResolvedValueOnce({
+      phase: "focus",
+      remainingSecs: 1500,
+      totalSecs: 1500,
+      isRunning: true,
+      label: "Deep work",
+      completedSessions: 1,
+      cycleId: "deep-work",
+      cycleName: "Deep Work",
+      cycleSession: 2,
+      cycleTotalSessions: 4,
+      nextPhase: "short_break",
+      nextPhaseSecs: 600,
+      cycleCompleted: false,
+    });
+
+    render(<App />);
+    const searchbarFocus = await screen.findByTestId("searchbar-focus-status");
+    expect(searchbarFocus).toHaveTextContent("Focus 2/4 · 25:00");
+  });
+
+  it("changes Focus Layout from Settings Appearance tab", async () => {
+    vi.mocked(api.searchRoot).mockResolvedValueOnce({
+      calculator: null,
+      items: [
+        {
+          id: "builtin:settings",
+          kind: "command",
+          name: "Launcher Settings",
+          subtitle: "Configure hotkey, calculator, and clipboard retention",
+          execPath: "",
+          launchTarget: "",
+          sourceKind: "builtin",
+          isPinned: false,
+          frecencyScore: 0,
+          matchScore: 100,
+          hitCount: 0,
+        },
+      ],
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByText("Launcher Settings"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Appearance" }));
+
+    selectCustomOption("Focus Layout", "Timeline");
+
+    await waitFor(() => {
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ focusLayout: "timeline" })
+      );
+    });
   });
 });
