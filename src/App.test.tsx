@@ -3050,4 +3050,69 @@ describe("Super Command Launcher UI", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Timeline" }));
     expect(screen.getByTestId("focus-timeline-bar")).toBeInTheDocument();
   });
+
+  it("Focus Timeline tab switches clear open cycleEditor and restore Space toggle and Escape navigation", async () => {
+    vi.mocked(api.getFocusTimer).mockResolvedValueOnce({
+      phase: "focus",
+      remainingSecs: 1500,
+      totalSecs: 1500,
+      isRunning: false,
+      label: "Review PR",
+      completedSessions: 0,
+      cycleId: "deep-work",
+      cycleName: "Deep Work",
+      cycleSession: 1,
+      cycleTotalSessions: 4,
+      nextPhase: "short_break",
+      nextPhaseSecs: 600,
+      cycleCompleted: false,
+    });
+    vi.mocked(api.searchRoot).mockResolvedValue({
+      calculator: null,
+      items: [
+        {
+          id: "builtin:focus-timer",
+          kind: "command",
+          name: "Focus Timer",
+          subtitle: "Pomodoro Focus & Break Timer",
+          execPath: "",
+          launchTarget: "",
+          sourceKind: "builtin",
+          isPinned: false,
+          frecencyScore: 0,
+          matchScore: 100,
+          hitCount: 0,
+        },
+      ],
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByText("Focus Timer"));
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Timeline" }));
+    fireEvent.click(screen.getByRole("tab", { name: /Cycles/i }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Create custom cycle" }));
+    expect(screen.getByRole("button", { name: "Save Cycle" })).toBeInTheDocument();
+    expect(screen.queryByText(/Start\/Pause/i)).not.toBeInTheDocument();
+
+    // Switching back to Timer tab clears cycleEditor, restores footer hint, and re-enables Space/Esc
+    fireEvent.click(screen.getByRole("tab", { name: /Timer/i }));
+    expect(screen.getByText(/Start\/Pause/i)).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: " " });
+    await waitFor(() => {
+      expect(api.toggleFocusTimer).toHaveBeenCalledTimes(1);
+    });
+
+    // Re-opening Cycles tab confirms editor state was cleared
+    fireEvent.click(screen.getByRole("tab", { name: /Cycles/i }));
+    expect(
+      screen.queryByRole("button", { name: "Save Cycle" })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Timer/i }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(await screen.findByLabelText("Search launcher")).toBeInTheDocument();
+  });
 });

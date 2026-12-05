@@ -467,10 +467,13 @@ export function FocusView({
     [availableCycles]
   );
 
-  const openStatsTab = () => {
+  const selectTab = (nextTab: FocusTab) => {
     setCycleEditor(null);
-    setActiveTab("stats");
-    void refreshStats();
+    setCycleError(null);
+    setActiveTab(nextTab);
+    if (nextTab === "stats") {
+      void refreshStats();
+    }
   };
 
   const showZenSetup = current.phase === "idle" || zenSetupOpen;
@@ -516,7 +519,7 @@ export function FocusView({
             className={`segmented-btn focus-nav-tab${
               activeTab === "timer" ? " active" : ""
             }`}
-            onClick={() => setActiveTab("timer")}
+            onClick={() => selectTab("timer")}
           >
             <Timer size={12} aria-hidden="true" />
             <span>Timer</span>
@@ -529,7 +532,7 @@ export function FocusView({
               className={`segmented-btn focus-nav-tab${
                 activeTab === "cycles" ? " active" : ""
               }`}
-              onClick={() => setActiveTab("cycles")}
+              onClick={() => selectTab("cycles")}
             >
               <ListChecks size={12} aria-hidden="true" />
               <span>Cycles</span>
@@ -542,7 +545,7 @@ export function FocusView({
             className={`segmented-btn focus-nav-tab${
               activeTab === "stats" ? " active" : ""
             }`}
-            onClick={openStatsTab}
+            onClick={() => selectTab("stats")}
           >
             <BarChart3 size={12} aria-hidden="true" />
             <span>Stats</span>
@@ -828,7 +831,7 @@ export function FocusView({
                 todayMins={todayMins}
                 goalMinutes={goalMinutes}
                 sessionGoalPct={sessionGoalPct}
-                onOpenStats={openStatsTab}
+                onOpenStats={() => selectTab("stats")}
               />
             )}
           </aside>
@@ -1028,7 +1031,7 @@ export function FocusView({
               todayMins={todayMins}
               goalMinutes={goalMinutes}
               sessionGoalPct={sessionGoalPct}
-              onOpenStats={openStatsTab}
+              onOpenStats={() => selectTab("stats")}
             />
           )}
         </div>
@@ -1162,7 +1165,7 @@ export function FocusView({
                   todayMins={todayMins}
                   goalMinutes={goalMinutes}
                   sessionGoalPct={sessionGoalPct}
-                  onOpenStats={openStatsTab}
+                  onOpenStats={() => selectTab("stats")}
                 />
               )}
             </div>
