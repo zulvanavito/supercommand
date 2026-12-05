@@ -1,6 +1,38 @@
-import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, BarChart3, ChevronRight, Pause, Play, RotateCcw, Timer, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  BarChart3,
+  Clock,
+  Focus,
+  GanttChart,
+  ListChecks,
+  PanelLeft,
+  Pencil,
+  SlidersHorizontal,
+  Timer,
+  Trash2,
+} from "lucide-react";
 import { api } from "../api/tauri";
+import { CustomSelect } from "../components/CustomSelect";
+import { EmptyState } from "../components/EmptyState";
+import {
+  BUILTIN_FOCUS_CYCLES,
+  FocusCycleForm,
+  FocusCycleList,
+  type FocusCycleSavePayload,
+} from "../components/focus/FocusCycleManager";
+import {
+  AutoCycleSwitch,
+  CycleDotsStepper,
+  CycleTimelineBar,
+  DailyGoalMini,
+  ManualModeSwitch,
+  NextPhasePreview,
+  QuickOverrideChips,
+  TaskLabelInput,
+  TimerActionRow,
+  getFocusMicrocopy,
+} from "../components/focus/FocusSharedControls";
 import { SuperCommandMiniLogo } from "../components/SuperCommandLogo";
 import type {
   FocusCyclePreset,
@@ -23,25 +55,30 @@ interface FocusViewProps {
   onBack: () => void;
 }
 
-const FOCUS_PRESETS: Array<{ label: string; secs: number }> = [
-  { label: "15m", secs: 15 * 60 },
-  { label: "25m", secs: 25 * 60 },
-  { label: "45m", secs: 45 * 60 },
-  { label: "60m", secs: 60 * 60 },
-];
+type ActiveFocusLayout = "sidebar" | "timeline" | "zen";
+type FocusTab = "timer" | "cycles" | "stats";
+type CycleEditorState =
+  | { mode: "create" }
+  | { mode: "edit"; cycle: FocusCyclePreset }
+  | null;
 
-const MODE_OPTIONS: Array<{
+const LAYOUT_OPTIONS: Array<{
+  value: ActiveFocusLayout;
   label: string;
-  phase: "focus" | "short_break" | "long_break";
-  defaultSecs: number;
+  Icon: typeof PanelLeft;
 }> = [
-  { label: "Focus", phase: "focus", defaultSecs: 25 * 60 },
-  { label: "Short Break", phase: "short_break", defaultSecs: 5 * 60 },
-  { label: "Long Break", phase: "long_break", defaultSecs: 15 * 60 },
+  { value: "sidebar", label: "Sidebar", Icon: PanelLeft },
+  { value: "timeline", label: "Timeline", Icon: GanttChart },
+  { value: "zen", label: "Zen", Icon: Focus },
 ];
 
 const RING_RADIUS = 82;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+function normalizeFocusLayout(raw?: string): ActiveFocusLayout {
+  if (raw === "timeline" || raw === "zen") return raw;
+  return "sidebar";
+}
 
 export function formatFocusClock(secs: number): string {
   const safe = Math.max(0, Math.floor(secs));
@@ -78,44 +115,29 @@ function formatDurationMinutes(secs: number): string {
 
 function formatCompletedAt(ts: number): string {
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
-  if (diff < 60) return "baru saja";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m lalu`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}j lalu`;
+  if (diff < 60) return "just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
   return new Date(ts * 1000).toLocaleDateString();
-}
-
-function getHeroMicrocopy(current: FocusTimerStatus): string {
-  if (current.phase === "idle") {
-    return "Siap mulai sesi baru?";
-  }
-  const isBreak = current.phase === "short_break" || current.phase === "long_break";
-  if (isBreak) {
-    return current.isRunning
-      ? "Waktunya rehat — tarik napas dulu"
-      : "Istirahat siap dimulai — santai sejenak";
-  }
-  return current.isRunning
-    ? "Tetap tenang, satu langkah dulu"
-    : "Dijeda sebentar — lanjut kapan siap";
 }
 
 export function FocusView({
   status,
-  focusLayout: _focusLayout,
-  cycles: _cycles,
-  onChangeFocusLayout: _onChangeFocusLayout,
-  onReloadCycles: _onReloadCycles,
-  autoCycle: _autoCycle,
-  onToggleAutoCycle: _onToggleAutoCycle,
-  autoStartBreak = false,
+  focusLayout,
+  cycles,
+  onChangeFocusLayout,
+  onReloadCycles,
+  autoCycle,
+  onToggleAutoCycle,
+  autoStartBreak,
   onToggleAutoStartBreak,
   onStatusChange,
   onBack,
 }: FocusViewProps) {
   const current: FocusTimerStatus = status ?? {
     phase: "idle",
-    remainingSecs: 25 * 60,
-    totalSecs: 25 * 60,
+    remainingSecs: 50 * 60,
+    totalSecs: 50 * 60,
     isRunning: false,
     label: "",
     completedSessions: 0,
@@ -127,7 +149,18 @@ export function FocusView({
     nextPhaseSecs: 10 * 60,
     cycleCompleted: false,
   };
-  const [activeTab, setActiveTab] = useState<"timer" | "stats">("timer");
+
+  const [localLayout, setLocalLayout] = useState<ActiveFocusLayout>(() =>
+    normalizeFocusLayout(focusLayout)
+  );
+  const activeLayout: ActiveFocusLayout =
+    focusLayout !== undefined ? normalizeFocusLayout(focusLayout) : localLayout;
+
+  const [localCycles, setLocalCycles] =
+    useState<FocusCyclePreset[]>(BUILTIN_FOCUS_CYCLES);
+  const [localAutoCycle, setLocalAutoCycle] = useState(true);
+
+  const [activeTab, setActiveTab] = useState<FocusTab>("timer");
   const [taskLabel, setTaskLabel] = useState(current.label);
   const [customMinutes, setCustomMinutes] = useState("30");
   const [showCustom, setShowCustom] = useState(false);
@@ -135,12 +168,72 @@ export function FocusView({
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalSessionsInput, setGoalSessionsInput] = useState("4");
   const [goalMinutesInput, setGoalMinutesInput] = useState("120");
+  const [cycleEditor, setCycleEditor] = useState<CycleEditorState>(null);
+  const [cycleSaving, setCycleSaving] = useState(false);
+  const [cycleError, setCycleError] = useState<string | null>(null);
+  const [zenSetupOpen, setZenSetupOpen] = useState(false);
 
   const parsedCustomMinutes = Number.parseInt(customMinutes, 10);
   const isCustomValid =
     Number.isFinite(parsedCustomMinutes) &&
     parsedCustomMinutes >= 1 &&
     parsedCustomMinutes <= 240;
+
+  useEffect(() => {
+    if (cycles !== undefined) return;
+    let active = true;
+    void api
+      .listFocusCycles()
+      .then((rows) => {
+        if (active && rows.length > 0) setLocalCycles(rows);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [cycles]);
+
+  const availableCycles = useMemo(() => {
+    const source = cycles !== undefined ? cycles : localCycles;
+    return source.length > 0 ? source : BUILTIN_FOCUS_CYCLES;
+  }, [cycles, localCycles]);
+
+  const activeCycle = useMemo(
+    () =>
+      availableCycles.find((c) => c.id === current.cycleId) ??
+      availableCycles[0] ??
+      BUILTIN_FOCUS_CYCLES[0],
+    [availableCycles, current.cycleId]
+  );
+
+  const isAutoCycle =
+    autoCycle !== undefined
+      ? Boolean(autoCycle)
+      : autoStartBreak !== undefined
+        ? Boolean(autoStartBreak)
+        : localAutoCycle;
+
+  const handleToggleAutoCycle = (enabled: boolean) => {
+    if (onToggleAutoCycle) {
+      onToggleAutoCycle(enabled);
+    } else if (onToggleAutoStartBreak) {
+      onToggleAutoStartBreak(enabled);
+    } else {
+      setLocalAutoCycle(enabled);
+    }
+  };
+
+  const handleChangeLayout = (next: ActiveFocusLayout) => {
+    if (next !== "timeline" && activeTab === "cycles") {
+      setActiveTab("timer");
+    }
+    setCycleEditor(null);
+    setCycleError(null);
+    if (focusLayout === undefined) {
+      setLocalLayout(next);
+    }
+    onChangeFocusLayout?.(next);
+  };
 
   const refreshStats = useCallback(async () => {
     const nextStats = await api.getFocusStats().catch(() => null);
@@ -161,80 +254,154 @@ export function FocusView({
     }
   }, [status?.label]);
 
+  const handleStartPreset = useCallback(
+    async (
+      phase: "focus" | "short_break" | "long_break",
+      secs: number
+    ) => {
+      const next = await api
+        .startFocusTimer(phase, secs, taskLabel.trim() || undefined)
+        .catch(() => null);
+      if (next) {
+        onStatusChange(next);
+        setZenSetupOpen(false);
+      }
+    },
+    [onStatusChange, taskLabel]
+  );
+
+  const handleToggle = useCallback(async () => {
+    if (current.phase === "idle") {
+      const defaultFocusSecs =
+        current.totalSecs > 0
+          ? current.totalSecs
+          : activeCycle.focusMins * 60;
+      await handleStartPreset("focus", defaultFocusSecs);
+      return;
+    }
+    const next = await api.toggleFocusTimer().catch(() => null);
+    if (next) onStatusChange(next);
+  }, [activeCycle.focusMins, current.phase, current.totalSecs, handleStartPreset, onStatusChange]);
+
+  const handleSkip = useCallback(async () => {
+    const next = await api.skipFocusPhase().catch(() => null);
+    if (next) onStatusChange(next);
+  }, [onStatusChange]);
+
+  const handleReset = useCallback(async () => {
+    const next = await api.resetFocusTimer().catch(() => null);
+    if (next) {
+      onStatusChange(next);
+      setZenSetupOpen(false);
+    }
+  }, [onStatusChange]);
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        if (editingGoal) {
+        if (cycleEditor) {
+          setCycleEditor(null);
+          setCycleError(null);
+        } else if (editingGoal) {
           setEditingGoal(false);
         } else {
           onBack();
         }
         return;
       }
-      if (activeTab !== "timer") return;
+      if (activeTab !== "timer" || cycleEditor) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "BUTTON" ||
+        tag === "SELECT"
+      ) {
+        return;
+      }
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        void api.toggleFocusTimer().then(onStatusChange).catch(() => {});
+        void handleToggle();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [activeTab, editingGoal, onBack, onStatusChange]);
-
-  const progressPct =
-    current.totalSecs > 0
-      ? Math.min(
-          100,
-          Math.max(
-            0,
-            Math.round(((current.totalSecs - current.remainingSecs) / current.totalSecs) * 100)
-          )
-        )
-      : 0;
-  const ringOffset = RING_CIRCUMFERENCE * (1 - progressPct / 100);
-  const isBreakPhase = current.phase === "short_break" || current.phase === "long_break";
-  const activeModePhase: "focus" | "short_break" | "long_break" =
-    current.phase === "short_break" || current.phase === "long_break"
-      ? current.phase
-      : "focus";
-
-  const handleStartPreset = async (
-    phase: "focus" | "short_break" | "long_break",
-    secs: number
-  ) => {
-    const next = await api
-      .startFocusTimer(phase, secs, taskLabel.trim() || undefined)
-      .catch(() => null);
-    if (next) onStatusChange(next);
-  };
-
-  const handleToggle = async () => {
-    if (current.phase === "idle") {
-      await handleStartPreset("focus", current.totalSecs > 0 ? current.totalSecs : 25 * 60);
-      return;
-    }
-    const next = await api.toggleFocusTimer().catch(() => null);
-    if (next) onStatusChange(next);
-  };
-
-  const handleReset = async () => {
-    const next = await api.resetFocusTimer().catch(() => null);
-    if (next) onStatusChange(next);
-  };
+  }, [activeTab, cycleEditor, editingGoal, handleToggle, onBack]);
 
   const handleStartCustom = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isCustomValid) return;
+    setShowCustom(false);
     void handleStartPreset("focus", parsedCustomMinutes * 60);
+  };
+
+  const handleSelectCycle = async (cycleId: string) => {
+    const next = await api.selectFocusCycle(cycleId).catch(() => null);
+    if (next) onStatusChange(next);
+  };
+
+  const handleSaveCycle = async (payload: FocusCycleSavePayload) => {
+    setCycleSaving(true);
+    setCycleError(null);
+    try {
+      const saved = await api.saveFocusCycle(payload);
+      if (cycles === undefined) {
+        const rows = await api.listFocusCycles().catch(() => null);
+        if (rows && rows.length > 0) {
+          setLocalCycles(rows);
+        } else {
+          setLocalCycles((prev) => [
+            ...prev.filter((c) => c.id !== saved.id),
+            saved,
+          ]);
+        }
+      } else {
+        onReloadCycles?.();
+      }
+      setCycleEditor(null);
+    } catch (err) {
+      setCycleError(String(err));
+    } finally {
+      setCycleSaving(false);
+    }
+  };
+
+  const handleDeleteCycle = async (cycle: FocusCyclePreset) => {
+    if (cycle.isBuiltin) return;
+    try {
+      const nextStatus = await api.deleteFocusCycle(cycle.id);
+      if (nextStatus) onStatusChange(nextStatus);
+      if (cycles === undefined) {
+        const rows = await api.listFocusCycles().catch(() => null);
+        if (rows && rows.length > 0) {
+          setLocalCycles(rows);
+        } else {
+          setLocalCycles((prev) => prev.filter((c) => c.id !== cycle.id));
+        }
+      } else {
+        onReloadCycles?.();
+      }
+      if (cycleEditor?.mode === "edit" && cycleEditor.cycle.id === cycle.id) {
+        setCycleEditor(null);
+        setCycleError(null);
+      }
+    } catch (err) {
+      setCycleError(String(err));
+    }
   };
 
   const handleSaveGoal = async (e: React.FormEvent) => {
     e.preventDefault();
-    const sessions = Math.min(24, Math.max(1, Number.parseInt(goalSessionsInput, 10) || 4));
-    const mins = Math.min(720, Math.max(15, Number.parseInt(goalMinutesInput, 10) || 120));
+    const sessions = Math.min(
+      24,
+      Math.max(1, Number.parseInt(goalSessionsInput, 10) || 4)
+    );
+    const mins = Math.min(
+      720,
+      Math.max(15, Number.parseInt(goalMinutesInput, 10) || 120)
+    );
     const nextStats = await api.updateFocusGoal(sessions, mins).catch(() => null);
     if (nextStats) {
       setStats(nextStats);
@@ -249,293 +416,196 @@ export function FocusView({
     if (nextStats) setStats(nextStats);
   };
 
+  const progressPct =
+    current.totalSecs > 0
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              ((current.totalSecs - current.remainingSecs) / current.totalSecs) *
+                100
+            )
+          )
+        )
+      : 0;
+  const ringOffset = RING_CIRCUMFERENCE * (1 - progressPct / 100);
+  const isBreakPhase =
+    current.phase === "short_break" || current.phase === "long_break";
+  const totalCycleSessions = Math.max(
+    1,
+    activeCycle.sessionsBeforeLongBreak || current.cycleTotalSessions || 4
+  );
+  const currentSessionNum = Math.min(
+    totalCycleSessions,
+    Math.max(1, current.cycleSession || 1)
+  );
+
   const todaySessions = stats?.todaySessions ?? current.completedSessions;
   const todayMins = Math.round((stats?.todaySecs ?? 0) / 60);
   const goalSessions = stats?.dailyGoal.dailySessions ?? 4;
   const goalMinutes = stats?.dailyGoal.dailyMinutes ?? 120;
-  const sessionGoalPct = Math.min(100, Math.round((todaySessions / Math.max(1, goalSessions)) * 100));
-  const minuteGoalPct = Math.min(100, Math.round((todayMins / Math.max(1, goalMinutes)) * 100));
-  const maxWeekSecs = Math.max(1, ...(stats?.last7Days.map((d) => d.totalSecs) ?? [1]));
+  const sessionGoalPct = Math.min(
+    100,
+    Math.round((todaySessions / Math.max(1, goalSessions)) * 100)
+  );
+  const minuteGoalPct = Math.min(
+    100,
+    Math.round((todayMins / Math.max(1, goalMinutes)) * 100)
+  );
+  const maxWeekSecs = Math.max(
+    1,
+    ...(stats?.last7Days.map((d) => d.totalSecs) ?? [1])
+  );
 
-  const isPresetMatch = FOCUS_PRESETS.some((p) => p.secs === current.totalSecs);
-  const customChipActive =
-    showCustom || (current.phase === "focus" && !isPresetMatch);
+  const cycleSelectOptions = useMemo(
+    () =>
+      availableCycles.map((c) => ({
+        value: c.id,
+        label: `${c.name} (${c.focusMins}/${c.shortBreakMins}m)`,
+      })),
+    [availableCycles]
+  );
+
+  const openStatsTab = () => {
+    setCycleEditor(null);
+    setActiveTab("stats");
+    void refreshStats();
+  };
+
+  const showZenSetup = current.phase === "idle" || zenSetupOpen;
+
+  const cycleEditorForm = cycleEditor ? (
+    <FocusCycleForm
+      initialCycle={cycleEditor.mode === "edit" ? cycleEditor.cycle : null}
+      saving={cycleSaving}
+      serverError={cycleError}
+      onSubmit={handleSaveCycle}
+      onCancel={() => {
+        setCycleEditor(null);
+        setCycleError(null);
+      }}
+    />
+  ) : null;
 
   return (
     <>
-      <div className="search-bar">
+      <div className="search-bar focus-header">
         <button
           type="button"
           className="icon-btn"
           onClick={onBack}
           aria-label="Back to launcher"
         >
-          <ArrowLeft size={14} />
+          <ArrowLeft size={14} aria-hidden="true" />
         </button>
         <div className="focus-header-title">
-          <Timer size={15} />
+          <Timer size={15} aria-hidden="true" />
           <span>Focus Timer</span>
         </div>
-        <div className="focus-tabs" role="tablist" aria-label="Focus sections">
+
+        <div
+          className="segmented-control"
+          role="tablist"
+          aria-label="Focus sections"
+        >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "timer"}
-            className={`focus-tab-btn${activeTab === "timer" ? " active" : ""}`}
+            className={`segmented-btn focus-nav-tab${
+              activeTab === "timer" ? " active" : ""
+            }`}
             onClick={() => setActiveTab("timer")}
           >
-            <Timer size={12} /> Timer
+            <Timer size={12} aria-hidden="true" />
+            <span>Timer</span>
           </button>
+          {activeLayout === "timeline" && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "cycles"}
+              className={`segmented-btn focus-nav-tab${
+                activeTab === "cycles" ? " active" : ""
+              }`}
+              onClick={() => setActiveTab("cycles")}
+            >
+              <ListChecks size={12} aria-hidden="true" />
+              <span>Cycles</span>
+            </button>
+          )}
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "stats"}
-            className={`focus-tab-btn${activeTab === "stats" ? " active" : ""}`}
-            onClick={() => {
-              setActiveTab("stats");
-              void refreshStats();
-            }}
+            className={`segmented-btn focus-nav-tab${
+              activeTab === "stats" ? " active" : ""
+            }`}
+            onClick={openStatsTab}
           >
-            <BarChart3 size={12} /> Stats
+            <BarChart3 size={12} aria-hidden="true" />
+            <span>Stats</span>
           </button>
         </div>
-        <span className="pill">{todaySessions} sesi</span>
+
+        <div
+          className="segmented-control focus-layout-switcher"
+          role="radiogroup"
+          aria-label="Focus layout"
+        >
+          {LAYOUT_OPTIONS.map(({ value, label, Icon }) => {
+            const active = activeLayout === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                aria-label={label}
+                title={label}
+                className={`segmented-btn focus-layout-btn${
+                  active ? " active" : ""
+                }`}
+                onClick={() => handleChangeLayout(value)}
+              >
+                <Icon size={13} aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
+
+        <span className="pill focus-session-pill">{todaySessions} sessions</span>
       </div>
 
-      {activeTab === "timer" ? (
-        <div className="focus-two-col">
-          <div className={`focus-hero-card${isBreakPhase ? " break-mode" : ""}`}>
-            <span className="pill focus-phase-pill">{formatFocusPhase(current.phase)}</span>
-
-            <div className="focus-ring-wrap">
-              <svg
-                className="focus-ring-svg"
-                viewBox="0 0 200 200"
-                aria-hidden="true"
-              >
-                <circle
-                  className="focus-ring-bg"
-                  cx="100"
-                  cy="100"
-                  r={RING_RADIUS}
-                />
-                <circle
-                  className="focus-ring-progress"
-                  cx="100"
-                  cy="100"
-                  r={RING_RADIUS}
-                  strokeDasharray={RING_CIRCUMFERENCE}
-                  strokeDashoffset={ringOffset}
-                />
-              </svg>
-              <div className="focus-ring-center">
-                <div className="focus-clock" data-testid="focus-clock">
-                  {formatFocusClock(current.remainingSecs)}
-                </div>
-                {taskLabel.trim() && (
-                  <div className="focus-ring-task" title={taskLabel}>
-                    {taskLabel}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <p className="focus-microcopy">{getHeroMicrocopy(current)}</p>
-
-            <div className="focus-hero-controls">
-              <button
-                type="button"
-                className="icon-btn focus-primary-pill"
-                onClick={() => void handleToggle()}
-              >
-                {current.isRunning ? <Pause size={14} /> : <Play size={14} />}
-                {current.isRunning
-                  ? "Pause"
-                  : current.phase === "idle"
-                    ? "Start Focus"
-                    : "Resume"}
-              </button>
-              <button
-                type="button"
-                className="icon-btn focus-reset-btn"
-                aria-label="Reset"
-                title="Reset timer"
-                onClick={() => void handleReset()}
-              >
-                <RotateCcw size={14} />
-              </button>
-            </div>
-          </div>
-
-          <div className="focus-side-col">
-            <div className="focus-config-card">
-              <div className="focus-mode-switch" role="group" aria-label="Session mode">
-                {MODE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.phase}
-                    type="button"
-                    className={`focus-mode-btn${
-                      activeModePhase === opt.phase ? " active" : ""
-                    }${opt.phase !== "focus" && activeModePhase === opt.phase ? " break" : ""}`}
-                    onClick={() => {
-                      setShowCustom(false);
-                      void handleStartPreset(
-                        opt.phase,
-                        opt.phase === "focus"
-                          ? current.phase === "idle" || current.phase === "focus"
-                            ? current.totalSecs > 0
-                              ? current.totalSecs
-                              : opt.defaultSecs
-                            : opt.defaultSecs
-                          : opt.defaultSecs
-                      );
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              <label className="focus-field-group">
-                <span className="focus-field-label">Fokus pada apa?</span>
-                <input
-                  className="setting-input focus-task-input"
-                  placeholder="Mis. Review PR atau nulis catatan..."
-                  aria-label="Focus task label"
-                  value={taskLabel}
-                  onChange={(e) => setTaskLabel(e.target.value)}
-                />
-              </label>
-
-              <div className="focus-field-group">
-                <span className="focus-field-label">Durasi cepat</span>
-                <div className="focus-chip-row">
-                  {FOCUS_PRESETS.map((p) => {
-                    const isActive =
-                      !showCustom &&
-                      current.phase === "focus" &&
-                      current.totalSecs === p.secs;
-                    return (
-                      <button
-                        key={p.secs}
-                        type="button"
-                        className={`focus-chip${isActive ? " active" : ""}`}
-                        onClick={() => {
-                          setShowCustom(false);
-                          void handleStartPreset("focus", p.secs);
-                        }}
-                      >
-                        {p.label}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    className={`focus-chip${customChipActive ? " active" : ""}`}
-                    onClick={() => setShowCustom((prev) => !prev)}
-                  >
-                    Custom
-                  </button>
-                </div>
-
-                {showCustom && (
-                  <form className="focus-custom-row" onSubmit={handleStartCustom}>
-                    <input
-                      type="number"
-                      min={1}
-                      max={240}
-                      step={1}
-                      className="setting-input focus-custom-input"
-                      aria-label="Custom focus minutes"
-                      placeholder="Min"
-                      value={customMinutes}
-                      onChange={(e) => setCustomMinutes(e.target.value)}
-                    />
-                    <span className="focus-unit">min</span>
-                    <button type="submit" className="icon-btn" disabled={!isCustomValid}>
-                      Start Custom
-                    </button>
-                  </form>
-                )}
-              </div>
-
-              <div className="focus-toggle-row">
-                <div className="focus-toggle-meta">
-                  <span className="focus-toggle-label">Auto-start Break</span>
-                  <span className="focus-toggle-desc">
-                    Langsung mulai istirahat saat fokus selesai
-                  </span>
-                </div>
-                <label className="toggle-switch">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label="Auto-start Break"
-                    checked={Boolean(autoStartBreak)}
-                    onChange={(e) => onToggleAutoStartBreak?.(e.target.checked)}
-                  />
-                  <span className="toggle-track" aria-hidden="true">
-                    <span className="toggle-thumb" />
-                  </span>
-                </label>
-              </div>
-            </div>
-
-            {stats && (
-              <button
-                type="button"
-                className="focus-goal-mini"
-                data-testid="focus-goal-mini"
-                onClick={() => {
-                  setActiveTab("stats");
-                  void refreshStats();
-                }}
-              >
-                <div className="focus-goal-mini-header">
-                  <span>Target Hari Ini</span>
-                  <span className="focus-goal-mini-link">
-                    Stats <ChevronRight size={12} />
-                  </span>
-                </div>
-                <span className="focus-goal-mini-text">
-                  Today: {todaySessions}/{goalSessions} sessions · {todayMins}/{goalMinutes}m
-                </span>
-                <div className="focus-progress-track">
-                  <div
-                    className="focus-progress-fill"
-                    style={{ width: `${sessionGoalPct}%` }}
-                  />
-                </div>
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
+      {activeTab === "stats" ? (
         <div className="focus-stats-pane">
           <div className="focus-kpi-grid">
             <div className="focus-kpi-card">
-              <span className="focus-kpi-label">Hari Ini</span>
+              <span className="focus-kpi-label">Today</span>
               <strong className="focus-kpi-value">{todayMins}m</strong>
-              <span className="focus-kpi-sub">{todaySessions} sesi selesai</span>
+              <span className="focus-kpi-sub">
+                {todaySessions} sessions completed
+              </span>
             </div>
             <div className="focus-kpi-card">
-              <span className="focus-kpi-label">7 Hari Terakhir</span>
+              <span className="focus-kpi-label">Last 7 Days</span>
               <strong className="focus-kpi-value">
                 {formatDurationMinutes(stats?.weekSecs ?? 0)}
               </strong>
               <span className="focus-kpi-sub">
                 {(stats?.currentStreakDays ?? 0) > 0
-                  ? `Streak ${stats?.currentStreakDays} Hari 🔥`
-                  : "Mulai streak hari ini"}
+                  ? `${stats?.currentStreakDays}d Streak`
+                  : "Start a streak today"}
               </span>
             </div>
             <div className="focus-kpi-card">
-              <span className="focus-kpi-label">Total Fokus</span>
+              <span className="focus-kpi-label">Total Focus</span>
               <strong className="focus-kpi-value">
                 {formatDurationMinutes(stats?.totalSecs ?? 0)}
               </strong>
               <span className="focus-kpi-sub">
-                {stats?.totalSessions ?? 0} total sesi
+                {stats?.totalSessions ?? 0} total sessions
               </span>
             </div>
           </div>
@@ -628,14 +698,18 @@ export function FocusView({
 
           <div className="focus-chart-card">
             <div className="focus-card-header">
-              <span>7 Hari Terakhir</span>
-              <span className="focus-unit">{stats?.weekSessions ?? 0} sesi selesai</span>
+              <span>Last 7 Days</span>
+              <span className="focus-unit">
+                {stats?.weekSessions ?? 0} sessions completed
+              </span>
             </div>
             <div className="focus-chart-bars">
               {(stats?.last7Days ?? []).map((pt) => {
                 const mins = Math.round(pt.totalSecs / 60);
                 const heightPct =
-                  pt.totalSecs > 0 ? Math.max(14, Math.round((pt.totalSecs / maxWeekSecs) * 100)) : 6;
+                  pt.totalSecs > 0
+                    ? Math.max(14, Math.round((pt.totalSecs / maxWeekSecs) * 100))
+                    : 6;
                 return (
                   <div
                     key={pt.date}
@@ -659,12 +733,16 @@ export function FocusView({
           <div className="focus-history-card">
             <div className="focus-card-header">
               <span>Completed Sessions</span>
-              <span className="focus-unit">{stats?.recentSessions.length ?? 0} tampil</span>
+              <span className="focus-unit">
+                {stats?.recentSessions.length ?? 0} shown
+              </span>
             </div>
             {!stats || stats.recentSessions.length === 0 ? (
-              <div className="focus-history-empty">
-                Belum ada sesi fokus yang selesai. Selesaikan satu sesi untuk mulai mencatat progresmu!
-              </div>
+              <EmptyState
+                icon={<Clock size={26} />}
+                title="No completed sessions yet"
+                hint="Finish a focus session to start tracking your progress."
+              />
             ) : (
               <div className="focus-history-list">
                 {stats.recentSessions.map((entry) => (
@@ -676,14 +754,16 @@ export function FocusView({
                       </span>
                     </div>
                     <div className="focus-history-actions">
-                      <span className="pill">{formatDurationMinutes(entry.durationSecs)}</span>
+                      <span className="pill">
+                        {formatDurationMinutes(entry.durationSecs)}
+                      </span>
                       <button
                         type="button"
                         className="icon-btn danger focus-history-delete"
                         aria-label={`Delete session ${entry.label}`}
                         onClick={() => void handleDeleteSession(entry.id)}
                       >
-                        <Trash2 size={12} />
+                        <Trash2 size={12} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -691,6 +771,450 @@ export function FocusView({
               </div>
             )}
           </div>
+        </div>
+      ) : activeLayout === "timeline" && activeTab === "cycles" ? (
+        <div className="focus-cycles-pane">
+          {cycleEditorForm}
+          {!cycleEditor && cycleError && (
+            <div className="setting-error" role="alert">
+              {cycleError}
+            </div>
+          )}
+          <FocusCycleList
+            variant="cards"
+            cycles={availableCycles}
+            activeCycleId={activeCycle.id}
+            onSelectCycle={(id) => void handleSelectCycle(id)}
+            onCreateClick={() => {
+              setCycleError(null);
+              setCycleEditor({ mode: "create" });
+            }}
+            onEditClick={(cycle) => {
+              setCycleError(null);
+              setCycleEditor({ mode: "edit", cycle });
+            }}
+            onDeleteClick={(cycle) => void handleDeleteCycle(cycle)}
+          />
+        </div>
+      ) : activeLayout === "sidebar" ? (
+        <div className="focus-sidebar-layout">
+          <aside className="focus-sidebar" aria-label="Cycle presets">
+            <FocusCycleList
+              variant="sidebar"
+              cycles={availableCycles}
+              activeCycleId={activeCycle.id}
+              onSelectCycle={(id) => void handleSelectCycle(id)}
+              onCreateClick={() => {
+                setCycleError(null);
+                setCycleEditor({ mode: "create" });
+              }}
+              onEditClick={(cycle) => {
+                setCycleError(null);
+                setCycleEditor({ mode: "edit", cycle });
+              }}
+              onDeleteClick={(cycle) => void handleDeleteCycle(cycle)}
+            />
+
+            <AutoCycleSwitch
+              compact
+              checked={isAutoCycle}
+              onChange={handleToggleAutoCycle}
+            />
+
+            {stats && (
+              <DailyGoalMini
+                todaySessions={todaySessions}
+                goalSessions={goalSessions}
+                todayMins={todayMins}
+                goalMinutes={goalMinutes}
+                sessionGoalPct={sessionGoalPct}
+                onOpenStats={openStatsTab}
+              />
+            )}
+          </aside>
+
+          <div className="focus-sidebar-main">
+            {cycleEditorForm ?? (
+              <>
+                {cycleError && (
+                  <div className="setting-error" role="alert">
+                    {cycleError}
+                  </div>
+                )}
+                <div
+                  className={`focus-hero-card focus-sidebar-hero${
+                    isBreakPhase ? " break-mode" : ""
+                  }`}
+                >
+                  <div className="focus-hero-top-row">
+                    <span className="pill focus-phase-pill">
+                      {formatFocusPhase(current.phase)}
+                    </span>
+                    <span className="focus-session-counter">
+                      Session {currentSessionNum} / {totalCycleSessions}
+                    </span>
+                    <NextPhasePreview current={current} />
+                  </div>
+
+                  <div className="focus-ring-wrap compact">
+                    <svg
+                      className="focus-ring-svg"
+                      viewBox="0 0 200 200"
+                      aria-hidden="true"
+                    >
+                      <circle
+                        className="focus-ring-bg"
+                        cx="100"
+                        cy="100"
+                        r={RING_RADIUS}
+                      />
+                      <circle
+                        className="focus-ring-progress"
+                        cx="100"
+                        cy="100"
+                        r={RING_RADIUS}
+                        strokeDasharray={RING_CIRCUMFERENCE}
+                        strokeDashoffset={ringOffset}
+                      />
+                    </svg>
+                    <div className="focus-ring-center">
+                      <div className="focus-clock" data-testid="focus-clock">
+                        {formatFocusClock(current.remainingSecs)}
+                      </div>
+                      {taskLabel.trim() && (
+                        <div className="focus-ring-task" title={taskLabel}>
+                          {taskLabel}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="focus-microcopy">{getFocusMicrocopy(current)}</p>
+
+                  <TimerActionRow
+                    current={current}
+                    onToggle={() => void handleToggle()}
+                    onSkip={() => void handleSkip()}
+                    onReset={() => void handleReset()}
+                  />
+                </div>
+
+                <div className="focus-config-card">
+                  <div className="focus-config-top-row">
+                    <TaskLabelInput
+                      showLabel={false}
+                      value={taskLabel}
+                      onChange={setTaskLabel}
+                    />
+                    <ManualModeSwitch
+                      phase={current.phase}
+                      activeCycle={activeCycle}
+                      onSelectPhase={(phase, secs) => {
+                        setShowCustom(false);
+                        void handleStartPreset(phase, secs);
+                      }}
+                    />
+                  </div>
+                  <QuickOverrideChips
+                    compact
+                    phase={current.phase}
+                    totalSecs={current.totalSecs}
+                    showCustom={showCustom}
+                    customMinutes={customMinutes}
+                    isCustomValid={isCustomValid}
+                    onToggleCustom={() => setShowCustom((prev) => !prev)}
+                    onCustomMinutesChange={setCustomMinutes}
+                    onStartPresetSecs={(secs) => {
+                      setShowCustom(false);
+                      void handleStartPreset("focus", secs);
+                    }}
+                    onStartCustom={handleStartCustom}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : activeLayout === "timeline" ? (
+        <div className="focus-timeline-pane">
+          <div className="focus-timeline-topbar">
+            <div className="focus-timeline-cycle-picker">
+              <span className="focus-field-label">Cycle</span>
+              <CustomSelect
+                ariaLabel="Active cycle"
+                variant="compact"
+                value={activeCycle.id}
+                options={cycleSelectOptions}
+                onChange={(id) => void handleSelectCycle(id)}
+              />
+            </div>
+            <AutoCycleSwitch
+              compact
+              checked={isAutoCycle}
+              onChange={handleToggleAutoCycle}
+            />
+          </div>
+
+          <CycleTimelineBar
+            current={current}
+            activeCycle={activeCycle}
+            progressPct={progressPct}
+          />
+
+          <div
+            className={`focus-timeline-stage${
+              isBreakPhase ? " break-mode" : ""
+            }`}
+          >
+            <div className="focus-timeline-stage-head">
+              <span className="pill focus-phase-pill">
+                {formatFocusPhase(current.phase)}
+              </span>
+              <span className="focus-microcopy">
+                {getFocusMicrocopy(current)}
+              </span>
+            </div>
+
+            <div className="focus-clock focus-timeline-clock" data-testid="focus-clock">
+              {formatFocusClock(current.remainingSecs)}
+            </div>
+
+            <div className="focus-timeline-stage-controls">
+              <TaskLabelInput
+                showLabel={false}
+                value={taskLabel}
+                onChange={setTaskLabel}
+              />
+              <TimerActionRow
+                current={current}
+                onToggle={() => void handleToggle()}
+                onSkip={() => void handleSkip()}
+                onReset={() => void handleReset()}
+              />
+            </div>
+          </div>
+
+          <div className="focus-timeline-overrides">
+            <ManualModeSwitch
+              phase={current.phase}
+              activeCycle={activeCycle}
+              onSelectPhase={(phase, secs) => {
+                setShowCustom(false);
+                void handleStartPreset(phase, secs);
+              }}
+            />
+            <QuickOverrideChips
+              compact
+              phase={current.phase}
+              totalSecs={current.totalSecs}
+              showCustom={showCustom}
+              customMinutes={customMinutes}
+              isCustomValid={isCustomValid}
+              onToggleCustom={() => setShowCustom((prev) => !prev)}
+              onCustomMinutesChange={setCustomMinutes}
+              onStartPresetSecs={(secs) => {
+                setShowCustom(false);
+                void handleStartPreset("focus", secs);
+              }}
+              onStartCustom={handleStartCustom}
+            />
+          </div>
+
+          {stats && (
+            <DailyGoalMini
+              variant="strip"
+              todaySessions={todaySessions}
+              goalSessions={goalSessions}
+              todayMins={todayMins}
+              goalMinutes={goalMinutes}
+              sessionGoalPct={sessionGoalPct}
+              onOpenStats={openStatsTab}
+            />
+          )}
+        </div>
+      ) : (
+        <div className="focus-zen-pane">
+          {cycleEditorForm ? (
+            <div className="focus-zen-editor-wrap">{cycleEditorForm}</div>
+          ) : showZenSetup ? (
+            <div
+              className={`focus-zen-setup-card${
+                isBreakPhase ? " break-mode" : ""
+              }`}
+            >
+              <div className="focus-zen-setup-head">
+                <div className="focus-hero-top-row">
+                  <span className="pill focus-phase-pill">
+                    {formatFocusPhase(current.phase)}
+                  </span>
+                  <span className="focus-clock focus-zen-mini-clock" data-testid="focus-clock">
+                    {formatFocusClock(current.remainingSecs)}
+                  </span>
+                  <NextPhasePreview current={current} />
+                </div>
+                {current.phase !== "idle" && (
+                  <button
+                    type="button"
+                    className="icon-btn focus-zen-setup-toggle"
+                    aria-expanded={true}
+                    onClick={() => setZenSetupOpen(false)}
+                  >
+                    <SlidersHorizontal size={12} aria-hidden="true" />
+                    <span>Cycle Setup</span>
+                  </button>
+                )}
+              </div>
+
+              {cycleError && (
+                <div className="setting-error" role="alert">
+                  {cycleError}
+                </div>
+              )}
+
+              <div className="focus-zen-cycle-row">
+                <div className="focus-zen-select-wrap">
+                  <CustomSelect
+                    ariaLabel="Active cycle"
+                    variant="fill"
+                    value={activeCycle.id}
+                    options={cycleSelectOptions}
+                    onChange={(id) => void handleSelectCycle(id)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Create custom cycle"
+                  onClick={() => {
+                    setCycleError(null);
+                    setCycleEditor({ mode: "create" });
+                  }}
+                >
+                  + Custom
+                </button>
+                {!activeCycle.isBuiltin && (
+                  <>
+                    <button
+                      type="button"
+                      className="icon-btn focus-icon-square"
+                      aria-label={`Edit cycle ${activeCycle.name}`}
+                      title="Edit cycle"
+                      onClick={() => {
+                        setCycleError(null);
+                        setCycleEditor({ mode: "edit", cycle: activeCycle });
+                      }}
+                    >
+                      <Pencil size={12} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn danger focus-icon-square"
+                      aria-label={`Delete cycle ${activeCycle.name}`}
+                      title="Delete cycle"
+                      onClick={() => void handleDeleteCycle(activeCycle)}
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <TaskLabelInput
+                showLabel={false}
+                value={taskLabel}
+                onChange={setTaskLabel}
+              />
+
+              <QuickOverrideChips
+                compact
+                phase={current.phase}
+                totalSecs={current.totalSecs}
+                showCustom={showCustom}
+                customMinutes={customMinutes}
+                isCustomValid={isCustomValid}
+                onToggleCustom={() => setShowCustom((prev) => !prev)}
+                onCustomMinutesChange={setCustomMinutes}
+                onStartPresetSecs={(secs) => {
+                  setShowCustom(false);
+                  void handleStartPreset("focus", secs);
+                }}
+                onStartCustom={handleStartCustom}
+              />
+
+              <AutoCycleSwitch
+                compact
+                checked={isAutoCycle}
+                onChange={handleToggleAutoCycle}
+              />
+
+              <TimerActionRow
+                current={current}
+                onToggle={() => void handleToggle()}
+                onSkip={() => void handleSkip()}
+                onReset={() => void handleReset()}
+              />
+
+              {stats && (
+                <DailyGoalMini
+                  variant="strip"
+                  todaySessions={todaySessions}
+                  goalSessions={goalSessions}
+                  todayMins={todayMins}
+                  goalMinutes={goalMinutes}
+                  sessionGoalPct={sessionGoalPct}
+                  onOpenStats={openStatsTab}
+                />
+              )}
+            </div>
+          ) : (
+            <div
+              className={`focus-zen-active${isBreakPhase ? " break-mode" : ""}`}
+            >
+              <div className="focus-zen-active-meta">
+                <span className="pill focus-phase-pill">
+                  {formatFocusPhase(current.phase)}
+                </span>
+                <span className="focus-session-counter">
+                  {activeCycle.name} · Session {currentSessionNum} /{" "}
+                  {totalCycleSessions}
+                </span>
+              </div>
+
+              <div
+                className="focus-clock focus-zen-clock"
+                data-testid="focus-clock"
+              >
+                {formatFocusClock(current.remainingSecs)}
+              </div>
+
+              {taskLabel.trim() ? (
+                <div className="focus-zen-task" title={taskLabel}>
+                  {taskLabel}
+                </div>
+              ) : (
+                <p className="focus-microcopy">{getFocusMicrocopy(current)}</p>
+              )}
+
+              <CycleDotsStepper current={current} activeCycle={activeCycle} />
+
+              <TimerActionRow
+                current={current}
+                onToggle={() => void handleToggle()}
+                onSkip={() => void handleSkip()}
+                onReset={() => void handleReset()}
+              />
+
+              <button
+                type="button"
+                className="icon-btn focus-zen-setup-toggle"
+                aria-expanded={false}
+                onClick={() => setZenSetupOpen(true)}
+              >
+                <SlidersHorizontal size={12} aria-hidden="true" />
+                <span>Cycle Setup</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -700,7 +1224,7 @@ export function FocusView({
           <span>Focus Timer</span>
         </span>
         <div className="footer-hints">
-          {activeTab === "timer" && (
+          {activeTab === "timer" && !cycleEditor && (
             <>
               <span className="hint-item">
                 Start/Pause <kbd>Space</kbd>

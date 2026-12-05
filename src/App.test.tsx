@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { api } from "./api/tauri";
 import type { TaskItem } from "./types";
+import { FocusView } from "./views/FocusView";
 
 vi.mock("./api/tauri", () => ({
   api: {
@@ -1602,20 +1603,20 @@ describe("Super Command Launcher UI", () => {
       "Today: 2/4 sessions · 50/120m"
     );
 
-    const autoBreakSwitch = screen.getByRole("switch", {
-      name: "Auto-start Break",
+    const autoCycleSwitch = screen.getByRole("switch", {
+      name: "Auto Cycle",
     });
-    expect(autoBreakSwitch).not.toBeChecked();
-    fireEvent.click(autoBreakSwitch);
+    expect(autoCycleSwitch).toBeChecked();
+    fireEvent.click(autoCycleSwitch);
     await waitFor(() => {
       expect(api.updateSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ autoStartBreak: true })
+        expect.objectContaining({ autoCycle: false })
       );
     });
 
     fireEvent.click(screen.getByRole("tab", { name: /Stats/i }));
     expect(await screen.findByText("Build Stats Feature")).toBeInTheDocument();
-    expect(screen.getByText(/Streak 2 Hari/i)).toBeInTheDocument();
+    expect(screen.getByText(/2d Streak/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit Goal" }));
     fireEvent.change(screen.getByLabelText("Goal sessions"), {
@@ -2629,5 +2630,424 @@ describe("Super Command Launcher UI", () => {
         expect.objectContaining({ focusLayout: "timeline" })
       );
     });
+  });
+
+  it("Focus Sidebar layout lists built-in cycles, selects cycle, toggles Auto Cycle, and creates/deletes custom cycles", async () => {
+    const initialCycles = [
+      {
+        id: "deep-work",
+        name: "Deep Work",
+        focusMins: 50,
+        shortBreakMins: 10,
+        longBreakMins: 30,
+        sessionsBeforeLongBreak: 4,
+        isBuiltin: true,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      {
+        id: "pomodoro",
+        name: "Pomodoro",
+        focusMins: 25,
+        shortBreakMins: 5,
+        longBreakMins: 15,
+        sessionsBeforeLongBreak: 4,
+        isBuiltin: true,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      {
+        id: "sprint",
+        name: "Sprint",
+        focusMins: 15,
+        shortBreakMins: 3,
+        longBreakMins: 10,
+        sessionsBeforeLongBreak: 4,
+        isBuiltin: true,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ];
+    let cycleStore = [...initialCycles];
+    vi.mocked(api.listFocusCycles).mockImplementation(async () => [...cycleStore]);
+    vi.mocked(api.selectFocusCycle).mockResolvedValueOnce({
+      phase: "idle",
+      remainingSecs: 25 * 60,
+      totalSecs: 25 * 60,
+      isRunning: false,
+      label: "",
+      completedSessions: 0,
+      cycleId: "pomodoro",
+      cycleName: "Pomodoro",
+      cycleSession: 1,
+      cycleTotalSessions: 4,
+      nextPhase: "focus",
+      nextPhaseSecs: 25 * 60,
+      cycleCompleted: false,
+    });
+    vi.mocked(api.saveFocusCycle).mockImplementation(async (input) => {
+      const saved = {
+        id: input.id ?? "custom-study",
+        name: input.name.trim(),
+        focusMins: input.focusMins,
+        shortBreakMins: input.shortBreakMins,
+        longBreakMins: input.longBreakMins,
+        sessionsBeforeLongBreak: input.sessionsBeforeLongBreak,
+        isBuiltin: false,
+        createdAt: 100,
+        updatedAt: 100,
+      };
+      cycleStore = [...cycleStore.filter((c) => c.id !== saved.id), saved];
+      return saved;
+    });
+    vi.mocked(api.deleteFocusCycle).mockImplementation(async (id) => {
+      cycleStore = cycleStore.filter((c) => c.id !== id);
+      return {
+        phase: "idle",
+        remainingSecs: 50 * 60,
+        totalSecs: 50 * 60,
+        isRunning: false,
+        label: "",
+        completedSessions: 0,
+        cycleId: "deep-work",
+        cycleName: "Deep Work",
+        cycleSession: 1,
+        cycleTotalSessions: 4,
+        nextPhase: "focus",
+        nextPhaseSecs: 50 * 60,
+        cycleCompleted: false,
+      };
+    });
+    vi.mocked(api.searchRoot).mockResolvedValueOnce({
+      calculator: null,
+      items: [
+        {
+          id: "builtin:focus-timer",
+          kind: "command",
+          name: "Focus Timer",
+          subtitle: "Pomodoro Focus & Break Timer",
+          execPath: "",
+          launchTarget: "",
+          sourceKind: "builtin",
+          isPinned: false,
+          frecencyScore: 0,
+          matchScore: 100,
+          hitCount: 0,
+        },
+      ],
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByText("Focus Timer"));
+
+    expect(await screen.findByText("Deep Work")).toBeInTheDocument();
+    expect(screen.getByText("Pomodoro")).toBeInTheDocument();
+    expect(screen.getByText("Sprint")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Pomodoro/i }));
+    await waitFor(() => {
+      expect(api.selectFocusCycle).toHaveBeenCalledWith("pomodoro");
+    });
+
+    const autoCycleSwitch = screen.getByRole("switch", { name: "Auto Cycle" });
+    expect(autoCycleSwitch).toBeChecked();
+    fireEvent.click(autoCycleSwitch);
+    await waitFor(() => {
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ autoCycle: false })
+      );
+    });
+    fireEvent.click(autoCycleSwitch);
+    await waitFor(() => {
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ autoCycle: true })
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create custom cycle" }));
+    fireEvent.change(screen.getByLabelText("Cycle name"), {
+      target: { value: "Study Block" },
+    });
+    fireEvent.change(screen.getByLabelText("Focus minutes"), {
+      target: { value: "250" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Cycle" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Focus duration must be 1 to 180 minutes/i
+    );
+    expect(api.saveFocusCycle).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Focus minutes"), {
+      target: { value: "45" },
+    });
+    fireEvent.change(screen.getByLabelText("Short break minutes"), {
+      target: { value: "8" },
+    });
+    fireEvent.change(screen.getByLabelText("Long break minutes"), {
+      target: { value: "20" },
+    });
+    fireEvent.change(screen.getByLabelText("Sessions before long break"), {
+      target: { value: "3" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Cycle" }));
+
+    await waitFor(() => {
+      expect(api.saveFocusCycle).toHaveBeenCalledWith({
+        id: null,
+        name: "Study Block",
+        focusMins: 45,
+        shortBreakMins: 8,
+        longBreakMins: 20,
+        sessionsBeforeLongBreak: 3,
+      });
+    });
+    expect(await screen.findByText("Study Block")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit cycle Study Block" }));
+    fireEvent.change(screen.getByLabelText("Cycle name"), {
+      target: { value: "Study Block v2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Cycle" }));
+
+    await waitFor(() => {
+      expect(api.saveFocusCycle).toHaveBeenCalledWith({
+        id: "custom-study",
+        name: "Study Block v2",
+        focusMins: 45,
+        shortBreakMins: 8,
+        longBreakMins: 20,
+        sessionsBeforeLongBreak: 3,
+      });
+    });
+    expect(await screen.findByText("Study Block v2")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete cycle Study Block v2" })
+    );
+    await waitFor(() => {
+      expect(api.deleteFocusCycle).toHaveBeenCalledWith("custom-study");
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("Study Block v2")).not.toBeInTheDocument();
+    });
+  });
+
+  it("Focus Timer switches layouts across Sidebar, Timeline, and Zen with 2N timeline segments and Zen active mode", async () => {
+    vi.mocked(api.getFocusTimer).mockResolvedValueOnce({
+      phase: "focus",
+      remainingSecs: 2700,
+      totalSecs: 2700,
+      isRunning: true,
+      label: "Ship UI",
+      completedSessions: 1,
+      cycleId: "deep-work",
+      cycleName: "Deep Work",
+      cycleSession: 2,
+      cycleTotalSessions: 4,
+      nextPhase: "short_break",
+      nextPhaseSecs: 600,
+      cycleCompleted: false,
+    });
+    vi.mocked(api.searchRoot).mockResolvedValueOnce({
+      calculator: null,
+      items: [
+        {
+          id: "builtin:focus-timer",
+          kind: "command",
+          name: "Focus Timer",
+          subtitle: "Pomodoro Focus & Break Timer",
+          execPath: "",
+          launchTarget: "",
+          sourceKind: "builtin",
+          isPinned: false,
+          frecencyScore: 0,
+          matchScore: 100,
+          hitCount: 0,
+        },
+      ],
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByText("Focus Timer"));
+
+    const layoutGroup = await screen.findByRole("radiogroup", {
+      name: "Focus layout",
+    });
+    expect(layoutGroup).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Timeline" }));
+    await waitFor(() => {
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ focusLayout: "timeline" })
+      );
+    });
+
+    expect(screen.getByRole("tab", { name: /Cycles/i })).toBeInTheDocument();
+    const timelineBar = screen.getByTestId("focus-timeline-bar");
+    const segments = timelineBar.querySelectorAll(
+      '[data-testid="focus-timeline-segment"]'
+    );
+    expect(segments).toHaveLength(8);
+    expect((segments[0] as HTMLElement).style.flexGrow).toBe("50");
+    expect((segments[2] as HTMLElement).style.flexGrow).toBe("45");
+    expect((segments[7] as HTMLElement).style.flexGrow).toBe("30");
+
+    fireEvent.click(screen.getByRole("tab", { name: /Cycles/i }));
+    expect(await screen.findByText("Pomodoro")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Timer/i }));
+
+    fireEvent.click(screen.getByRole("radio", { name: "Zen" }));
+    await waitFor(() => {
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ focusLayout: "zen" })
+      );
+    });
+
+    expect(screen.queryByRole("switch", { name: "Auto Cycle" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Focus task label")).not.toBeInTheDocument();
+    expect(screen.getByTestId("focus-clock")).toHaveTextContent("45:00");
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Cycle Setup/i }));
+    expect(screen.getByRole("switch", { name: "Auto Cycle" })).toBeInTheDocument();
+  });
+
+  it("Focus Timer Skip calls skipFocusPhase and renders Cycle Complete when cycleCompleted is true", async () => {
+    vi.mocked(api.getFocusTimer).mockResolvedValueOnce({
+      phase: "focus",
+      remainingSecs: 1500,
+      totalSecs: 1500,
+      isRunning: true,
+      label: "Deep focus",
+      completedSessions: 0,
+      cycleId: "deep-work",
+      cycleName: "Deep Work",
+      cycleSession: 1,
+      cycleTotalSessions: 4,
+      nextPhase: "short_break",
+      nextPhaseSecs: 600,
+      cycleCompleted: false,
+    });
+    vi.mocked(api.skipFocusPhase).mockResolvedValueOnce({
+      phase: "idle",
+      remainingSecs: 3000,
+      totalSecs: 3000,
+      isRunning: false,
+      label: "Deep focus",
+      completedSessions: 4,
+      cycleId: "deep-work",
+      cycleName: "Deep Work",
+      cycleSession: 1,
+      cycleTotalSessions: 4,
+      nextPhase: "focus",
+      nextPhaseSecs: 3000,
+      cycleCompleted: true,
+    });
+    vi.mocked(api.searchRoot).mockResolvedValueOnce({
+      calculator: null,
+      items: [
+        {
+          id: "builtin:focus-timer",
+          kind: "command",
+          name: "Focus Timer",
+          subtitle: "Pomodoro Focus & Break Timer",
+          execPath: "",
+          launchTarget: "",
+          sourceKind: "builtin",
+          isPinned: false,
+          frecencyScore: 0,
+          matchScore: 100,
+          hitCount: 0,
+        },
+      ],
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByText("Focus Timer"));
+
+    expect(await screen.findByText(/Next: Short Break 10m/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+
+    await waitFor(() => {
+      expect(api.skipFocusPhase).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByTestId("focus-cycle-completed")).toHaveTextContent(
+      /Cycle Complete/i
+    );
+  });
+
+  it("Focus Quick Override leaves cycles unchanged and empty Stats history renders EmptyState", async () => {
+    vi.mocked(api.getFocusStats).mockResolvedValue({
+      todaySessions: 0,
+      todaySecs: 0,
+      weekSessions: 0,
+      weekSecs: 0,
+      totalSessions: 0,
+      totalSecs: 0,
+      currentStreakDays: 0,
+      dailyGoal: { dailySessions: 4, dailyMinutes: 120 },
+      last7Days: [],
+      recentSessions: [],
+    });
+    vi.mocked(api.searchRoot).mockResolvedValueOnce({
+      calculator: null,
+      items: [
+        {
+          id: "builtin:focus-timer",
+          kind: "command",
+          name: "Focus Timer",
+          subtitle: "Pomodoro Focus & Break Timer",
+          execPath: "",
+          launchTarget: "",
+          sourceKind: "builtin",
+          isPinned: false,
+          frecencyScore: 0,
+          matchScore: 100,
+          hitCount: 0,
+        },
+      ],
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByText("Focus Timer"));
+
+    fireEvent.click(await screen.findByRole("button", { name: "45m" }));
+    await waitFor(() => {
+      expect(api.startFocusTimer).toHaveBeenCalledWith("focus", 2700, undefined);
+    });
+    expect(api.saveFocusCycle).not.toHaveBeenCalled();
+    expect(api.selectFocusCycle).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Stats/i }));
+    const emptyEl = (await screen.findByText(/No completed sessions yet/i)).closest(
+      ".empty-state"
+    );
+    expect(emptyEl).not.toBeNull();
+  });
+
+  it("FocusView standalone render defaults to built-ins, fetches cycles, and switches layout/Auto Cycle locally", async () => {
+    const onStatusChange = vi.fn();
+    const onBack = vi.fn();
+    render(
+      <FocusView
+        status={null}
+        onStatusChange={onStatusChange}
+        onBack={onBack}
+      />
+    );
+
+    await waitFor(() => {
+      expect(api.listFocusCycles).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByText("Deep Work")).toBeInTheDocument();
+    expect(screen.getByTestId("focus-clock")).toHaveTextContent("50:00");
+
+    const autoSwitch = screen.getByRole("switch", { name: "Auto Cycle" });
+    expect(autoSwitch).toBeChecked();
+    fireEvent.click(autoSwitch);
+    expect(autoSwitch).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Timeline" }));
+    expect(screen.getByTestId("focus-timeline-bar")).toBeInTheDocument();
   });
 });
