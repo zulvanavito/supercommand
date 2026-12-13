@@ -344,29 +344,35 @@ fn search_root(state: State<'_, AppState>, query: String) -> Result<RootSearchRe
     let calc = if reminder_draft.is_some() {
         None
     } else {
-        calculator::evaluate_with_fx(
+        calculator::evaluate_with_options(
             &query,
             settings.rem_to_px,
             settings.color_detection,
             fx.as_ref(),
+            calculator::NumberFormat::from_setting(&settings.calc_number_format),
         )
     };
     let apps = state.db.list_apps()?;
     let quicklinks = state.db.list_quicklinks().unwrap_or_default();
     let fmap = state.db.list_frecency_map()?;
     let aliases = state.db.load_aliases().unwrap_or_default();
+    let pinned_items = state.db.load_pinned_items().unwrap_or_default();
     let now = Utc::now().timestamp();
     let mut candidates = builtin_commands();
+    for cmd in &mut candidates {
+        cmd.is_pinned = pinned_items.contains(&cmd.id);
+    }
     for ql in quicklinks {
+        let ql_id = format!("quicklink:{}", ql.id);
         candidates.push(SearchResultItem {
-            id: format!("quicklink:{}", ql.id),
+            id: ql_id.clone(),
             kind: "quicklink".to_string(),
             name: ql.name,
             subtitle: ql.url.clone(),
             exec_path: String::new(),
             launch_target: ql.url,
             source_kind: "quicklink".to_string(),
-            is_pinned: false,
+            is_pinned: pinned_items.contains(&ql_id),
             frecency_score: 0.0,
             match_score: 0.0,
             hit_count: 0,

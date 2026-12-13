@@ -472,7 +472,14 @@ export function CommandPalette({
 
   const actions = useMemo<PaletteAction[]>(() => {
     if (selectedIsCalc && calculator) {
-      return [
+      const canContinue =
+        calculator.kindLabel !== "Color" &&
+        calculator.kindLabel !== "UUID v4" &&
+        calculator.kindLabel !== "Password" &&
+        calculator.kindLabel !== "SHA-256" &&
+        /^-?(\d|0x|0b|0o)/i.test(calculator.copyValue.trim());
+
+      const list: PaletteAction[] = [
         {
           id: "copy-result",
           label: `Copy Result (${calculator.copyValue})`,
@@ -486,6 +493,47 @@ export function CommandPalette({
           onTrigger: () => (onPasteCalc ?? onCopyCalc)(calculator.copyValue),
         },
       ];
+
+      if (calculator.result !== calculator.copyValue) {
+        list.push({
+          id: "copy-formatted",
+          section: "Copy Formats",
+          label: `Copy Formatted (${calculator.result})`,
+          onTrigger: () => onCopyCalc(calculator.result),
+        });
+      }
+
+      list.push({
+        id: "copy-expression-result",
+        section: "Copy Formats",
+        label: "Copy Expression & Result",
+        onTrigger: () => onCopyCalc(`${calculator.input} = ${calculator.result}`),
+      });
+
+      if (calculator.kindLabel === "Color" && calculator.secondary) {
+        const secondaryVal = calculator.secondary;
+        list.push({
+          id: "copy-secondary-color",
+          section: "Copy Formats",
+          label: `Copy Secondary (${secondaryVal})`,
+          onTrigger: () => onCopyCalc(secondaryVal),
+        });
+      }
+
+      if (canContinue) {
+        const nextQuery = `${calculator.copyValue} `;
+        list.push({
+          id: "continue-calculating",
+          section: "Calculator",
+          label: "Continue Calculating",
+          onTrigger: () => {
+            onQueryChange(nextQuery);
+            window.setTimeout(() => inputRef.current?.focus(), 0);
+          },
+        });
+      }
+
+      return list;
     }
     if (!selectedItem) return [];
     if (
@@ -511,6 +559,18 @@ export function CommandPalette({
           id: "copy-url",
           label: "Copy URL",
           onTrigger: () => onCopyPath(selectedItem.launchTarget),
+        });
+      }
+      if (selectedItem.kind === "command" || selectedItem.kind === "quicklink") {
+        list.push({
+          id: "pin",
+          section: "Configure",
+          label: selectedItem.isPinned
+            ? selectedItem.kind === "quicklink"
+              ? "Unpin Quicklink"
+              : "Unpin Command"
+            : "Pin to Top",
+          onTrigger: () => onTogglePinApp(selectedItem),
         });
       }
       if (
@@ -596,6 +656,7 @@ export function CommandPalette({
     onDeleteQuicklink,
     onExecuteItem,
     onPasteCalc,
+    onQueryChange,
     onSetAlias,
     onTogglePinApp,
     selectedIsCalc,

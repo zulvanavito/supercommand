@@ -27,6 +27,7 @@ import { CustomSelect } from "../components/CustomSelect";
 import { SuperCommandMiniLogo } from "../components/SuperCommandLogo";
 import type {
   AppSettings,
+  CalcNumberFormat,
   ColorPickerFormat,
   FocusLayoutMode,
   RootDisplayMode,
@@ -41,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   excludedApps: ["1Password.exe", "Bitwarden.exe", "KeePassXC.exe"],
   remToPx: 16,
   colorDetection: true,
+  calcNumberFormat: "id",
   accentColor: "#00b4d8",
   backgroundColor: "#191919",
   fontFamily: "system",
@@ -81,7 +83,7 @@ const SETTINGS_CATEGORIES: SettingsCategory[] = [
   {
     id: "calculator",
     label: "Calculator",
-    subtitle: "Unit conversion rates and inline color detection",
+    subtitle: "Number format, unit conversion rates, and inline color detection",
     icon: Calculator,
   },
   {
@@ -127,6 +129,18 @@ const RETENTION_OPTIONS = [
   { label: "1 Month", value: "P1M" },
   { label: "3 Months", value: "P3M" },
   { label: "Unlimited", value: "unlimited" },
+];
+
+const APP_VERSION_LABEL = `v${
+  typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "1.0.0"
+}`;
+
+const CALC_NUMBER_FORMAT_OPTIONS: Array<{
+  label: string;
+  value: CalcNumberFormat;
+}> = [
+  { label: "ID (1.000,50)", value: "id" },
+  { label: "US (1,000.50)", value: "us" },
 ];
 
 function parseShortcutTokens(shortcut: string): string[] {
@@ -314,8 +328,6 @@ export function SettingsView({
   onRefreshIndex,
   onBack,
 }: SettingsViewProps) {
-  const appVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.2.0";
-  const appCommit = typeof __APP_COMMIT__ !== "undefined" ? __APP_COMMIT__ : "";
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [hotkeyDraft, setHotkeyDraft] = useState(settings.hotkey);
@@ -731,11 +743,10 @@ export function SettingsView({
           </div>
           <div
             className="settings-sidebar-version"
-            data-testid="settings-app-version"
-            title={appCommit ? `Super Command v${appVersion} (${appCommit})` : `Super Command v${appVersion}`}
+            data-testid="settings-sidebar-version"
           >
             <span className="settings-version-label">Super Command</span>
-            <span className="settings-version-badge">v{appVersion}</span>
+            <span className="settings-version-badge">{APP_VERSION_LABEL}</span>
           </div>
         </aside>
 
@@ -858,11 +869,11 @@ export function SettingsView({
                   <div className="setting-meta">
                     <span className="setting-label">Version</span>
                     <span className="setting-desc">
-                      Installed Super Command release{appCommit ? ` (build ${appCommit})` : ""}
+                      Current installed Super Command version
                     </span>
                   </div>
-                  <span className="pill settings-version-pill" data-testid="settings-general-version">
-                    v{appVersion}
+                  <span className="pill settings-version-pill" data-testid="settings-app-version">
+                    {APP_VERSION_LABEL}
                   </span>
                 </div>
               </div>
@@ -1298,6 +1309,43 @@ export function SettingsView({
 
           {activeTab === "calculator" && (
             <div className="setting-card">
+              <div className="setting-row">
+                <div className="setting-meta">
+                  <span className="setting-label">Number Format</span>
+                  <span className="setting-desc">
+                    Use dot (1.000,50) or comma (1,000.50) as thousands separator
+                  </span>
+                </div>
+                <div
+                  className="segmented-control"
+                  role="radiogroup"
+                  aria-label="Calculator Number Format"
+                >
+                  {CALC_NUMBER_FORMAT_OPTIONS.map((opt) => {
+                    const currentFormat =
+                      draft.calcNumberFormat === "us" ? "us" : "id";
+                    const active = currentFormat === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`segmented-btn${active ? " active" : ""}`}
+                        onClick={() =>
+                          commitRegularSetting((base) => ({
+                            ...base,
+                            calcNumberFormat: opt.value,
+                          }))
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="setting-row">
                 <div className="setting-meta">
                   <span className="setting-label">CSS rem/px Base Rate</span>

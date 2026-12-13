@@ -293,8 +293,56 @@ impl Database {
         .map_err(|e| e.to_string())
     }
 
+    fn load_pinned_from_conn(conn: &Connection) -> Result<std::collections::HashSet<String>, String> {
+        let json_str: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = 'launcher.pinned_items'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some(raw) = json_str else {
+            return Ok(std::collections::HashSet::new());
+        };
+        let list = serde_json::from_str::<Vec<String>>(&raw).unwrap_or_default();
+        Ok(list.into_iter().collect())
+    }
+
+    fn save_pinned_to_conn(
+        conn: &Connection,
+        set: &std::collections::HashSet<String>,
+        now_ts: i64,
+    ) -> Result<(), String> {
+        let mut sorted: Vec<String> = set.iter().cloned().collect();
+        sorted.sort();
+        let val = serde_json::to_string(&sorted).map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO settings (key, value_json, updated_at)
+             VALUES ('launcher.pinned_items', ?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+            params![val, now_ts],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn load_pinned_items(&self) -> Result<std::collections::HashSet<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        Self::load_pinned_from_conn(&conn)
+    }
+
     pub fn set_app_pinned(&self, id: &str, pinned: bool) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        if id.starts_with("builtin:") || id.starts_with("quicklink:") {
+            let mut set = Self::load_pinned_from_conn(&conn)?;
+            if pinned {
+                set.insert(id.to_string());
+            } else {
+                set.remove(id);
+            }
+            return Self::save_pinned_to_conn(&conn, &set, Utc::now().timestamp());
+        }
         conn.execute(
             "UPDATE apps SET is_pinned = ?1 WHERE id = ?2",
             params![if pinned { 1 } else { 0 }, id],
@@ -681,6 +729,14 @@ impl Database {
                         settings.color_detection = val;
                     }
                 }
+                "calculator.number_format" => {
+                    if let Ok(val) = serde_json::from_str::<String>(&v) {
+                        settings.calc_number_format = match val.as_str() {
+                            "us" => "us".to_string(),
+                            _ => "id".to_string(),
+                        };
+                    }
+                }
                 "appearance.accent_color" => {
                     if let Ok(val) = serde_json::from_str::<String>(&v) {
                         settings.accent_color = val;
@@ -798,6 +854,10 @@ impl Database {
             "compact" => "compact",
             _ => "comfortable",
         };
+        let calc_number_format = match settings.calc_number_format.as_str() {
+            "us" => "us",
+            _ => "id",
+        };
         let focus_layout = normalize_focus_layout(&settings.focus_layout);
         let active_focus_cycle_id = {
             let trimmed = settings.active_focus_cycle_id.trim();
@@ -834,6 +894,10 @@ impl Database {
             (
                 "calculator.color_detection",
                 serde_json::to_string(&settings.color_detection),
+            ),
+            (
+                "calculator.number_format",
+                serde_json::to_string(&calc_number_format),
             ),
             (
                 "appearance.accent_color",
@@ -1887,6 +1951,12 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM quicklinks WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
+        let ql_key = format!("quicklink:{id}");
+        if let Ok(mut set) = Self::load_pinned_from_conn(&conn) {
+            if set.remove(&ql_key) {
+                let _ = Self::save_pinned_to_conn(&conn, &set, Utc::now().timestamp());
+            }
+        }
         Ok(())
     }
 }
@@ -2146,6 +2216,7 @@ mod tests {
             excluded_apps: vec!["KeePass.exe".to_string()],
             rem_to_px: 14.0,
             color_detection: false,
+            calc_number_format: "us".to_string(),
             accent_color: "#6e7bf2".to_string(),
             background_color: "#070d1f".to_string(),
             font_family: "inter".to_string(),
@@ -2169,6 +2240,7 @@ mod tests {
         assert_eq!(loaded.excluded_apps, vec!["KeePass.exe".to_string()]);
         assert_eq!(loaded.rem_to_px, 14.0);
         assert!(!loaded.color_detection);
+        assert_eq!(loaded.calc_number_format, "us");
         assert_eq!(loaded.accent_color, "#6e7bf2");
         assert_eq!(loaded.background_color, "#070d1f");
         assert_eq!(loaded.font_family, "inter");
@@ -2576,6 +2648,34 @@ mod tests {
         let remaining = db.list_quicklinks().unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, q1.id);
+    }
+
+    #[test]
+    fn persists_and_clears_pinned_commands_and_quicklinks() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(db.load_pinned_items().unwrap().is_empty());
+
+        let ql = db
+            .save_quicklink(None, "Docs", "https://tauri.app", 100)
+            .unwrap();
+        let ql_id = format!("quicklink:{}", ql.id);
+
+        db.set_app_pinned("builtin:clipboard-history", true)
+            .unwrap();
+        db.set_app_pinned(&ql_id, true).unwrap();
+
+        let pinned = db.load_pinned_items().unwrap();
+        assert!(pinned.contains("builtin:clipboard-history"));
+        assert!(pinned.contains(&ql_id));
+
+        db.set_app_pinned("builtin:clipboard-history", false)
+            .unwrap();
+        let pinned_after_unpin = db.load_pinned_items().unwrap();
+        assert!(!pinned_after_unpin.contains("builtin:clipboard-history"));
+        assert!(pinned_after_unpin.contains(&ql_id));
+
+        db.delete_quicklink(&ql.id).unwrap();
+        assert!(!db.load_pinned_items().unwrap().contains(&ql_id));
     }
 
     #[test]

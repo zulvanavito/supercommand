@@ -22,7 +22,9 @@ export function CalculatorBanner({
 
   return (
     <>
-      <div className="section-label">Calculator</div>
+      <div className="section-label" data-testid="calculator-kind-label">
+        {calc.kindLabel || "Calculator"}
+      </div>
       <div
         role="option"
         aria-selected={selected}

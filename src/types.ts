@@ -100,6 +100,8 @@ export type ColorPickerFormat = "hex" | "hex_lower" | "rgb" | "hsl" | string;
 
 export type UiDensity = "comfortable" | "compact" | string;
 
+export type CalcNumberFormat = "id" | "us" | string;
+
 export type FocusLayoutMode = "sidebar" | "timeline" | "zen" | string;
 
 export interface FocusCyclePreset {
@@ -122,6 +124,7 @@ export interface AppSettings {
   excludedApps: string[];
   remToPx: number;
   colorDetection: boolean;
+  calcNumberFormat: CalcNumberFormat;
   accentColor: string;
   backgroundColor: string;
   fontFamily: string;
