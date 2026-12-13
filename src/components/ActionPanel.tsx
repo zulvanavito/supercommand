@@ -25,11 +25,31 @@ export function ActionPanel({
 }: ActionPanelProps) {
   const [idx, setIdx] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      previousFocusRef.current = active;
+    }
     searchInputRef.current?.focus();
+
+    return () => {
+      const prev = previousFocusRef.current;
+      if (!prev || !prev.isConnected) return;
+      const current = document.activeElement;
+      if (
+        !current ||
+        current === document.body ||
+        current === document.documentElement ||
+        overlayRef.current?.contains(current)
+      ) {
+        prev.focus();
+      }
+    };
   }, []);
 
   const filteredActions = useMemo(() => {
@@ -95,7 +115,7 @@ export function ActionPanel({
   }
 
   return (
-    <div className="action-overlay" role="menu" aria-label="Item Actions">
+    <div ref={overlayRef} className="action-overlay" role="menu" aria-label="Item Actions">
       <div className="action-panel-header">{title ?? "Actions"}</div>
       <div ref={listRef} className="action-list">
         {filteredActions.length === 0 ? (

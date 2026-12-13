@@ -112,10 +112,11 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         summary:
           "Cukup ketik ekspresi kalkulator, konversi, generator password, atau utilitas developer langsung di kotak pencarian Root Search; hasil tampil otomatis di banner atas tanpa menekan tombol tambahan.",
         examples: [
-          { query: "250 * 1.15 + 40", result: "Aritmetika standar (+, -, *, /, %, tanda kurung)" },
-          { query: "15% of 240  |  200 + 10%", result: "Persentase natural" },
-          { query: "12 km to mi  |  24 px to rem", result: "Konversi satuan panjang, berat, suhu, & CSS rem/px" },
-          { query: "500 usd in idr", result: "Konversi mata uang (FX)" },
+          { query: "69.000 * 5  |  69k x 5  |  1,5jt * 2", result: "Aritmetika dengan ribuan titik, koma desimal, & shorthand (k/rb/jt/m/b)" },
+          { query: "69.000 * 5 + 11%  |  15% of 240", result: "Persentase relatif pajak/diskon & persentase natural" },
+          { query: "12 km to mi  |  100 km/h to mph  |  24 px to rem", result: "Konversi panjang, berat, luas, volume, kecepatan, suhu, & CSS rem/px" },
+          { query: "Rp 100.000 to usd  |  500 usd in idr", result: "Konversi mata uang (FX) dengan simbol/kode" },
+          { query: "255 to hex  |  0xff to dec  |  42 to bin", result: "Konversi bilangan programmer (Hex / Bin / Oct / Dec)" },
           { query: "#3b82f6  |  rgb(59, 130, 246)", result: "Konversi warna HEX ↔ RGB ↔ HSL + pratinjau swatch" },
           { query: "now in Tokyo  |  15:00 WIB to UTC", result: "Zona waktu & hitung hari (days until YYYY-MM-DD)" },
           { query: "pw  |  pw 20  |  pw 16 nosym", result: "Generator password acak aman (CSPRNG) + indikator kekuatan" },
@@ -125,7 +126,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           { query: "sha256 teks rahasia", result: "Hitung hash SHA-256 (64 karakter hex)" },
         ],
         howItWorks:
-          "Kurs mata uang disinkronkan secara silent bila cache SQLite berumur > 6 jam dan otomatis memakai kurs bawaan offline saat tidak ada koneksi internet. Basis CSS rem/px bisa diatur di Settings → Calculator.",
+          "Default format angka mendukung pemisah ribuan titik (ID: 1.000,50) dan dapat diubah ke format US (1,000.50) di Settings → Calculator → Number Format. Tekan Ctrl+K untuk Copy Formatted, Copy Expression & Result, atau Continue Calculating. Kurs mata uang disinkronkan secara silent bila cache SQLite berumur > 6 jam.",
       },
       {
         id: "calc-paste",

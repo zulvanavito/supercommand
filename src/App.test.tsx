@@ -118,6 +118,7 @@ const baseSettings = {
   excludedApps: ["1Password.exe"],
   remToPx: 16,
   colorDetection: true,
+  calcNumberFormat: "id",
   accentColor: "#00b4d8",
   backgroundColor: "#191919",
   fontFamily: "system",
@@ -451,6 +452,12 @@ describe("Super Command Launcher UI", () => {
     const hotkeyRecorder = await screen.findByRole("button", {
       name: "Global Hotkey",
     });
+    expect(screen.getByTestId("settings-app-version")).toHaveTextContent(
+      "v1.0.0"
+    );
+    expect(screen.getByTestId("settings-sidebar-version")).toHaveTextContent(
+      "v1.0.0"
+    );
     expect(
       screen.getByText(/Active fallback: Ctrl\+Alt\+Space/i)
     ).toBeInTheDocument();
@@ -2461,5 +2468,127 @@ describe("Super Command Launcher UI", () => {
     expect(
       screen.getByRole("tabpanel", { name: "Appearance" })
     ).toBeInTheDocument();
+  });
+
+  it("exposes formatted copy, expression copy, Continue Calculating, and Number Format setting", async () => {
+    vi.mocked(api.searchRoot).mockImplementation(async (q: string) => {
+      if (q === "69.000 * 5") {
+        return {
+          calculator: {
+            input: "69.000 * 5",
+            result: "345.000",
+            secondary: null,
+            kindLabel: "Calculator",
+            copyValue: "345000",
+          },
+          items: [],
+        };
+      }
+      return {
+        calculator: null,
+        items: [
+          {
+            id: "builtin:settings",
+            kind: "command",
+            name: "Launcher Settings",
+            subtitle: "Configure hotkey, calculator, and clipboard retention",
+            execPath: "",
+            launchTarget: "",
+            sourceKind: "builtin",
+            isPinned: false,
+            frecencyScore: 0,
+            matchScore: 100,
+            hitCount: 0,
+          },
+        ],
+      };
+    });
+
+    render(<App />);
+    const input = (await screen.findByLabelText("Search launcher")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "69.000 * 5" } });
+
+    const banner = await screen.findByTestId("calculator-banner");
+    expect(banner).toHaveTextContent("345.000");
+    expect(screen.getByTestId("calculator-kind-label")).toHaveTextContent(
+      "Calculator"
+    );
+
+    fireEvent.keyDown(input, { key: "k", ctrlKey: true });
+    const menu = await screen.findByRole("menu", { name: "Item Actions" });
+    expect(menu).toHaveTextContent("Copy Result (345000)");
+    expect(menu).toHaveTextContent("Copy Formatted (345.000)");
+    expect(menu).toHaveTextContent("Copy Expression & Result");
+    expect(menu).toHaveTextContent("Continue Calculating");
+
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Continue Calculating/i })
+    );
+    await waitFor(() => {
+      expect(input.value).toBe("345000 ");
+    });
+
+    // Switch to Settings -> Calculator and toggle Number Format to US
+    fireEvent.change(input, { target: { value: "settings" } });
+    fireEvent.click(await screen.findByText("Launcher Settings"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Calculator" }));
+
+    const usBtn = await screen.findByRole("radio", {
+      name: "US (1,000.50)",
+    });
+    expect(
+      screen.getByRole("radio", { name: "ID (1.000,50)" })
+    ).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(usBtn);
+    await waitFor(() => {
+      expect(api.updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ calcNumberFormat: "us" })
+      );
+    });
+  });
+
+  it("restores search focus after closing ActionPanel with Escape and allows pinning built-in commands", async () => {
+    render(<App />);
+    const input = (await screen.findByLabelText("Search launcher")) as HTMLInputElement;
+    await screen.findByText("Clipboard History");
+
+    expect(document.activeElement).toBe(input);
+
+    // Open ActionPanel for first item (Clipboard History command)
+    fireEvent.keyDown(input, { key: "k", ctrlKey: true });
+    const menu = await screen.findByRole("menu", { name: "Item Actions" });
+    const actionSearch = screen.getByLabelText("Search actions");
+    expect(document.activeElement).toBe(actionSearch);
+    expect(menu).toHaveTextContent("Pin to Top");
+
+    // Closing via Escape must immediately restore focus back to the search input
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("menu", { name: "Item Actions" })
+      ).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(input);
+    });
+
+    // Arrow key navigation works immediately without clicking (moves to Clipboard History)
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    const options = screen.getAllByRole("option");
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    expect(options[1]).toHaveTextContent("Clipboard History");
+
+    // Open ActionPanel on Clipboard History and trigger Pin to Top
+    fireEvent.keyDown(input, { key: "k", ctrlKey: true });
+    const cmdMenu = await screen.findByRole("menu", { name: "Item Actions" });
+    expect(cmdMenu).toHaveTextContent("Pin to Top");
+    fireEvent.click(screen.getByRole("menuitem", { name: /Pin to Top/i }));
+
+    await waitFor(() => {
+      expect(api.togglePinApp).toHaveBeenCalledWith(
+        "builtin:clipboard-history",
+        true
+      );
+      expect(document.activeElement).toBe(input);
+    });
   });
 });

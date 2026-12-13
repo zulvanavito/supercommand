@@ -172,10 +172,11 @@ pub fn rank_search_results(
                 .get(&cmd.id)
                 .map(|r| (decayed_score(r.score, r.last_used_at, now_ts), r.hit_count))
                 .unwrap_or((0.0, 0));
+            let pin_bonus = if cmd.is_pinned { 250.0 } else { 0.0 };
             let total = if empty_q {
-                120.0 + f_score * 5.0
+                120.0 + pin_bonus + f_score * 5.0
             } else {
-                m + f_score * 3.0 + 30.0
+                m + f_score * 3.0 + 30.0 + pin_bonus
             };
             let mut item = cmd.clone();
             item.frecency_score = f_score;
@@ -339,5 +340,52 @@ mod tests {
     fn fuzzy_matches_word_initials() {
         assert!(fuzzy_score("vsc", "Visual Studio Code", "").is_some());
         assert!(fuzzy_score("zzz", "Visual Studio Code", "").is_none());
+    }
+
+    #[test]
+    fn pinned_builtin_command_outranks_unpinned_items() {
+        let apps = vec![mk_app("a1", "Notepad")];
+        let builtins = vec![
+            SearchResultItem {
+                id: "builtin:settings".to_string(),
+                kind: "command".to_string(),
+                name: "Launcher Settings".to_string(),
+                subtitle: "Configure settings".to_string(),
+                exec_path: String::new(),
+                launch_target: String::new(),
+                source_kind: "builtin".to_string(),
+                is_pinned: false,
+                frecency_score: 0.0,
+                match_score: 0.0,
+                hit_count: 0,
+                alias: None,
+            },
+            SearchResultItem {
+                id: "builtin:clipboard-history".to_string(),
+                kind: "command".to_string(),
+                name: "Clipboard History".to_string(),
+                subtitle: "Paste copied items".to_string(),
+                exec_path: String::new(),
+                launch_target: String::new(),
+                source_kind: "builtin".to_string(),
+                is_pinned: true,
+                frecency_score: 0.0,
+                match_score: 0.0,
+                hit_count: 0,
+                alias: None,
+            },
+        ];
+
+        let ranked = rank_search_results(
+            "",
+            &apps,
+            &builtins,
+            &HashMap::new(),
+            &HashMap::new(),
+            2000,
+            10,
+        );
+        assert_eq!(ranked[0].id, "builtin:clipboard-history");
+        assert!(ranked[0].is_pinned);
     }
 }

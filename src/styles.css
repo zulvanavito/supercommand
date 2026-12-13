@@ -1160,6 +1160,32 @@ kbd {
   color: var(--accent);
 }
 
+.settings-sidebar-version {
+  margin-top: auto;
+  padding: 10px 10px 4px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.settings-sidebar-version strong {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.settings-version-pill {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  padding: 4px 10px;
+}
+
 .settings-content {
   flex: 1;
   min-height: 0;

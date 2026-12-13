@@ -71,6 +71,8 @@ pub struct AppSettings {
     pub excluded_apps: Vec<String>,
     pub rem_to_px: f64,
     pub color_detection: bool,
+    #[serde(default = "default_calc_number_format")]
+    pub calc_number_format: String,
     #[serde(default = "default_accent_color")]
     pub accent_color: String,
     #[serde(default = "default_background_color")]
@@ -95,6 +97,10 @@ pub struct AppSettings {
 
 fn default_clipboard_hotkey() -> String {
     "Ctrl+Shift+V".to_string()
+}
+
+fn default_calc_number_format() -> String {
+    "id".to_string()
 }
 
 fn default_accent_color() -> String {
@@ -143,6 +149,7 @@ impl Default for AppSettings {
             ],
             rem_to_px: 16.0,
             color_detection: true,
+            calc_number_format: default_calc_number_format(),
             accent_color: default_accent_color(),
             background_color: default_background_color(),
             font_family: default_font_family(),
