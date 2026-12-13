@@ -102,6 +102,20 @@ export type UiDensity = "comfortable" | "compact" | string;
 
 export type CalcNumberFormat = "id" | "us" | string;
 
+export type FocusLayoutMode = "sidebar" | "timeline" | "zen" | string;
+
+export interface FocusCyclePreset {
+  id: string;
+  name: string;
+  focusMins: number;
+  shortBreakMins: number;
+  longBreakMins: number;
+  sessionsBeforeLongBreak: number;
+  isBuiltin: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface AppSettings {
   hotkey: string;
   clipboardHotkey: string;
@@ -121,6 +135,9 @@ export interface AppSettings {
   customSearchFolders: string[];
   colorPickerFormat: ColorPickerFormat;
   autoStartBreak: boolean;
+  focusLayout: FocusLayoutMode;
+  activeFocusCycleId: string;
+  autoCycle: boolean;
 }
 
 export interface HotkeyStatus {
@@ -165,6 +182,13 @@ export interface FocusTimerStatus {
   isRunning: boolean;
   label: string;
   completedSessions: number;
+  cycleId: string;
+  cycleName: string;
+  cycleSession: number;
+  cycleTotalSessions: number;
+  nextPhase: "focus" | "short_break" | "long_break" | "complete" | string;
+  nextPhaseSecs: number;
+  cycleCompleted: boolean;
 }
 
 export interface FocusSessionEntry {

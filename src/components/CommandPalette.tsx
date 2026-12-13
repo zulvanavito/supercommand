@@ -46,7 +46,7 @@ import type {
   RootDisplayMode,
   SearchResultItem,
 } from "../types";
-import { formatFocusClock, formatFocusPhase } from "../views/FocusView";
+import { formatFocusCompactBadge } from "../views/FocusView";
 import { ActionPanel, type PaletteAction } from "./ActionPanel";
 import { CalculatorBanner } from "./CalculatorBanner";
 import { SuperCommandMiniLogo } from "./SuperCommandLogo";
@@ -805,8 +805,7 @@ export function CommandPalette({
                   data-testid="searchbar-focus-status"
                 >
                   <Timer size={11} />
-                  {formatFocusPhase(focusTimer.phase)} · {formatFocusClock(focusTimer.remainingSecs)}
-                  {focusTimer.isRunning ? "" : " (Paused)"}
+                  {formatFocusCompactBadge(focusTimer)}
                 </span>
               )}
               {nearestReminder && (
@@ -1068,9 +1067,7 @@ export function CommandPalette({
                   <Timer size={11} />
                 </span>
                 <span className="footer-focus-text" data-testid="footer-focus-status">
-                  {formatFocusPhase(focusTimer.phase)} ·{" "}
-                  {formatFocusClock(focusTimer.remainingSecs)}
-                  {focusTimer.isRunning ? "" : " (Paused)"}
+                  {formatFocusCompactBadge(focusTimer)}
                 </span>
               </>
             ) : (
